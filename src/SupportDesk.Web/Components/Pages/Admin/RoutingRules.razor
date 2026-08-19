@@ -193,7 +193,7 @@
         rule.ModifiedBy = CurrentUser.AuditName;
         foreach (var c in _formConditions.Where(c => !string.IsNullOrWhiteSpace(c.Value)))
         {
-            rule.Conditions.Add(new RoutingRuleCondition
+            Db.RoutingRuleConditions.Add(new RoutingRuleCondition
             {
                 RoutingRuleId = rule.Id,
                 SourceField = c.SourceField,

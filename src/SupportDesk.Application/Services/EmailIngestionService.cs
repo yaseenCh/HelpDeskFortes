@@ -268,7 +268,7 @@ public class EmailIngestionService
         }
 
         var message = BuildIncomingMessage(mailbox, ticket, email, isAutomated);
-        ticket.Messages.Add(message);
+        _db.TicketMessages.Add(message);
         await StoreAttachmentsAsync(mailbox, ticket, message, email, ct);
 
         await _ticketService.AddParticipantIfMissingAsync(ticket, email.From.Address, email.From.Name, ParticipantRole.Cc, ct);
@@ -453,7 +453,7 @@ public class EmailIngestionService
             var key = $"tickets/{ticket.Id:N}/{Guid.NewGuid():N}/{safeName}";
             using var stream = new MemoryStream(content);
             await _fileStorage.SaveAsync(key, stream, info.ContentType, ct);
-            message.Attachments.Add(new TicketAttachment
+            _db.TicketAttachments.Add(new TicketAttachment
             {
                 TicketId = ticket.Id,
                 TicketMessageId = message.Id,
@@ -500,7 +500,7 @@ public class EmailIngestionService
                 ReplyToInternetMessageId = email.InternetMessageId,
             }, ct);
 
-            ticket.Messages.Add(new TicketMessage
+            _db.TicketMessages.Add(new TicketMessage
             {
                 TicketId = ticket.Id,
                 Direction = MessageDirection.Outgoing,

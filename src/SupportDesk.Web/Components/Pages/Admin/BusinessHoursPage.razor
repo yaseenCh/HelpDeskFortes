@@ -136,7 +136,7 @@ else
         _calendar.Hours.Clear();
         foreach (var (day, form) in _dayForms.Where(kv => kv.Value.Enabled))
         {
-            _calendar.Hours.Add(new BusinessHours
+            Db.BusinessHours.Add(new BusinessHours
             {
                 BusinessCalendarId = _calendar.Id,
                 DayOfWeek = day,
@@ -164,7 +164,7 @@ else
             return;
         }
 
-        _calendar.Holidays.Add(new BusinessHoliday
+        Db.BusinessHolidays.Add(new BusinessHoliday
         {
             BusinessCalendarId = _calendar.Id,
             Date = date,

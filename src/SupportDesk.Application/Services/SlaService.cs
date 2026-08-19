@@ -70,7 +70,14 @@ public class SlaService
     public async Task ApplySlaAsync(Ticket ticket, CancellationToken ct)
     {
         var policy = await ResolvePolicyAsync(ticket.SupportTeamId, ticket.Priority, ct);
-        ticket.Sla ??= new TicketSla { TicketId = ticket.Id };
+        if (ticket.Sla is null)
+        {
+            ticket.Sla = new TicketSla { TicketId = ticket.Id };
+            // Explicit Add: a new child attached to a tracked parent would otherwise be
+            // classified Modified because its GUID key is client-generated.
+            _db.TicketSlas.Add(ticket.Sla);
+        }
+
         var sla = ticket.Sla;
         sla.SlaPolicyId = policy?.Id;
 

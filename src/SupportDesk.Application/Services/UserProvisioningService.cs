@@ -46,16 +46,16 @@ public class UserProvisioningService
         }
 
         var consultantRole = await GetOrCreateRoleAsync(Role.Consultant, ct);
-        if (!user.Roles.Any(r => r.Role?.Name == Role.Consultant))
+        if (!user.Roles.Any(r => r.Role?.Name == Role.Consultant || r.RoleId == consultantRole.Id))
         {
-            user.Roles.Add(new UserRole { UserId = user.Id, RoleId = consultantRole.Id });
+            _db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = consultantRole.Id });
         }
 
         var adminRole = await GetOrCreateRoleAsync(Role.Admin, ct);
-        var hasAdmin = user.Roles.Any(r => r.Role?.Name == Role.Admin);
+        var hasAdmin = user.Roles.Any(r => r.Role?.Name == Role.Admin || r.RoleId == adminRole.Id);
         if (isAdmin && !hasAdmin)
         {
-            user.Roles.Add(new UserRole { UserId = user.Id, RoleId = adminRole.Id });
+            _db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = adminRole.Id });
         }
 
         await _db.SaveChangesAsync(ct);

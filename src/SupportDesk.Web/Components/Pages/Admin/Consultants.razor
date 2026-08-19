@@ -177,8 +177,8 @@
             }
 
             user = new User { Email = email, DisplayName = _formName.Trim(), CreatedAtUtc = now, CreatedBy = CurrentUser.AuditName };
-            user.Roles.Add(new UserRole { UserId = user.Id, RoleId = consultantRole.Id });
             Db.Users.Add(user);
+            Db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = consultantRole.Id });
         }
 
         user.DisplayName = _formName.Trim();
@@ -189,7 +189,7 @@
         var hasAdmin = user.Roles.Any(r => r.RoleId == adminRole.Id);
         if (_formIsAdmin && !hasAdmin)
         {
-            user.Roles.Add(new UserRole { UserId = user.Id, RoleId = adminRole.Id });
+            Db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = adminRole.Id });
         }
         else if (!_formIsAdmin && hasAdmin)
         {

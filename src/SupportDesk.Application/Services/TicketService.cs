@@ -351,7 +351,7 @@ public class TicketService
 
     public async Task ChangeStatusAsync(Guid ticketId, TicketStatus newStatus, uint expectedRowVersion, string? reason, CancellationToken ct)
     {
-        var ticket = await LoadForUpdateAsync(ticketId, expectedRowVersion, ct);
+        var ticket = await LoadForUpdateAsync(ticketId, expectedRowVersion == 0 ? null : expectedRowVersion, ct);
         await TransitionAsync(ticket, newStatus, reason, ct);
         await SaveWithConcurrencyAsync(ct);
     }
@@ -386,7 +386,9 @@ public class TicketService
                 break;
         }
 
-        ticket.StatusHistory.Add(new TicketStatusHistory
+        // Explicit DbSet.Add: children attached to an already-tracked parent would
+        // otherwise be classified Modified (their GUID keys are client-generated).
+        _db.TicketStatusHistory.Add(new TicketStatusHistory
         {
             TicketId = ticket.Id,
             FromStatus = from,
@@ -407,7 +409,7 @@ public class TicketService
 
     public async Task AssignAsync(Guid ticketId, Guid? userId, Guid? teamId, uint expectedRowVersion, CancellationToken ct)
     {
-        var ticket = await LoadForUpdateAsync(ticketId, expectedRowVersion, ct);
+        var ticket = await LoadForUpdateAsync(ticketId, expectedRowVersion == 0 ? null : expectedRowVersion, ct);
         var now = _clock.UtcNow;
 
         if (userId is not null)
@@ -442,7 +444,7 @@ public class TicketService
         ticket.LastActivityAtUtc = now;
         ticket.ModifiedAtUtc = now;
         ticket.ModifiedBy = _currentUser.AuditName;
-        ticket.AssignmentHistory.Add(history);
+        _db.TicketAssignmentHistory.Add(history);
 
         if (ticket.Status == TicketStatus.New && userId is not null)
         {
@@ -462,7 +464,7 @@ public class TicketService
 
     public async Task ChangePriorityAsync(Guid ticketId, TicketPriority priority, uint expectedRowVersion, CancellationToken ct)
     {
-        var ticket = await LoadForUpdateAsync(ticketId, expectedRowVersion, ct);
+        var ticket = await LoadForUpdateAsync(ticketId, expectedRowVersion == 0 ? null : expectedRowVersion, ct);
         if (ticket.Priority == priority)
         {
             return;
@@ -474,7 +476,7 @@ public class TicketService
         ticket.LastActivityAtUtc = now;
         ticket.ModifiedAtUtc = now;
         ticket.ModifiedBy = _currentUser.AuditName;
-        ticket.PriorityHistory.Add(new TicketPriorityHistory
+        _db.TicketPriorityHistory.Add(new TicketPriorityHistory
         {
             TicketId = ticket.Id,
             FromPriority = from,
@@ -513,7 +515,7 @@ public class TicketService
             note.Attachments.Add(await SaveAttachmentAsync(ticket, note, file, ct));
         }
 
-        ticket.Messages.Add(note);
+        _db.TicketMessages.Add(note);
         ticket.LastActivityAtUtc = now;
         _audit.Log(AuditActions.InternalNote, nameof(Ticket), ticket.Id.ToString());
         await _db.SaveChangesAsync(ct);
@@ -607,7 +609,7 @@ public class TicketService
             message.Attachments.Add(await SaveAttachmentAsync(ticket, message, file, ct));
         }
 
-        ticket.Messages.Add(message);
+        _db.TicketMessages.Add(message);
         ticket.LastActivityAtUtc = now;
         _sla.RecordFirstResponse(ticket);
 
@@ -764,14 +766,16 @@ public class TicketService
             || await _db.TicketParticipants.AsNoTracking().AnyAsync(p => p.TicketId == ticket.Id && p.Email == normalized, ct);
         if (!exists)
         {
-            ticket.Participants.Add(new TicketParticipant
+            var participant = new TicketParticipant
             {
                 TicketId = ticket.Id,
                 Email = normalized,
                 Name = name,
                 Role = role,
                 AddedAtUtc = _clock.UtcNow,
-            });
+            };
+            ticket.Participants.Add(participant);
+            _db.TicketParticipants.Add(participant);
         }
     }
 
