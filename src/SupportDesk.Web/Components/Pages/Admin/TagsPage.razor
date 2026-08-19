@@ -1,0 +1,59 @@
+@page "/admin/tags"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Tags — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Tags</h1>
+
+<div class="sd-card p-3" style="max-width: 560px">
+    <div class="d-flex gap-2 mb-3">
+        <input class="form-control form-control-sm" placeholder="New tag name" @bind="_newName" />
+        <input class="form-control form-control-sm w-auto" type="color" @bind="_newColor" title="Tag color" />
+        <button class="btn btn-sm btn-primary" @onclick="AddAsync"><i class="bi bi-plus"></i></button>
+    </div>
+    <table class="table table-sm align-middle">
+        <tbody>
+            @foreach (var tag in _tags)
+            {
+                <tr>
+                    <td><span class="badge" style="background:@(tag.Color ?? "#6c757d")">@tag.Name</span></td>
+                    <td class="text-end"><button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(tag)"><i class="bi bi-x"></i></button></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private List<Tag> _tags = [];
+    private string _newName = "";
+    private string _newColor = "#2f80ed";
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync() => _tags = await Db.Tags.OrderBy(t => t.Name).ToListAsync();
+
+    private async Task AddAsync()
+    {
+        var name = _newName.Trim();
+        if (name.Length == 0 || await Db.Tags.AnyAsync(t => t.Name == name))
+        {
+            return;
+        }
+
+        Db.Tags.Add(new Tag { Name = name, Color = _newColor, CreatedAtUtc = Clock.UtcNow, CreatedBy = CurrentUser.AuditName });
+        await Db.SaveChangesAsync();
+        _newName = "";
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(Tag tag)
+    {
+        Db.Tags.Remove(tag);
+        await Db.SaveChangesAsync();
+        await LoadAsync();
+    }
+}

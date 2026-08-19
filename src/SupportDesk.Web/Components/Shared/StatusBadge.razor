@@ -1,0 +1,7 @@
+<span class="badge rounded-pill @Badges.StatusStyle(Status).Css">
+    <i class="bi @Badges.StatusStyle(Status).Icon me-1"></i>@Status.ToDisplayName()
+</span>
+
+@code {
+    [Parameter, EditorRequired] public TicketStatus Status { get; set; }
+}

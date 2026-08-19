@@ -1,0 +1,108 @@
+@page "/admin/templates"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject AuditService Audit
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Email Templates — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Email Templates</h1>
+<p class="text-muted small">
+    Available variables:
+    <code>{{TicketNumber}}</code> <code>{{CustomerName}}</code> <code>{{Subject}}</code>
+    <code>{{ConsultantName}}</code> <code>{{SupportTeam}}</code> <code>{{ResolveLink}}</code>.
+    Values are HTML-encoded when rendered.
+</p>
+
+@if (_message is not null)
+{
+    <div class="alert alert-success alert-dismissible">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-4">
+        <div class="sd-card p-2">
+            <div class="list-group list-group-flush">
+                @foreach (var template in _templates)
+                {
+                    <button class="list-group-item list-group-item-action @(template.Id == _editing?.Id ? "active" : null)" @onclick="() => Edit(template)">
+                        @template.Name
+                        @if (!template.Enabled)
+                        {
+                            <span class="badge bg-secondary ms-1">disabled</span>
+                        }
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-8">
+        @if (_editing is not null)
+        {
+            <div class="sd-card p-3">
+                <div class="fw-semibold mb-2">@_editing.Name <code class="small text-muted">(@_editing.Key)</code></div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1">Subject</label>
+                    <input class="form-control form-control-sm" @bind="_formSubject" />
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small mb-1">HTML body</label>
+                    <textarea class="form-control font-monospace" rows="10" @bind="_formBody"></textarea>
+                </div>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="tplEnabled" @bind="_formEnabled" />
+                    <label class="form-check-label small" for="tplEnabled">Enabled</label>
+                </div>
+                <button class="btn btn-primary btn-sm" @onclick="SaveAsync">Save template</button>
+            </div>
+        }
+        else
+        {
+            <div class="sd-card p-5 text-center text-muted">Select a template to edit.</div>
+        }
+    </div>
+</div>
+
+@code {
+    private List<EmailTemplate> _templates = [];
+    private EmailTemplate? _editing;
+    private string _formSubject = "";
+    private string _formBody = "";
+    private bool _formEnabled = true;
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _templates = await Db.EmailTemplates.OrderBy(t => t.Name).ToListAsync();
+        if (_templates.Count > 0)
+        {
+            Edit(_templates[0]);
+        }
+    }
+
+    private void Edit(EmailTemplate template)
+    {
+        _editing = template;
+        _formSubject = template.SubjectTemplate;
+        _formBody = template.BodyTemplate;
+        _formEnabled = template.Enabled;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_editing is null || string.IsNullOrWhiteSpace(_formSubject))
+        {
+            return;
+        }
+
+        _editing.SubjectTemplate = _formSubject.Trim();
+        _editing.BodyTemplate = _formBody;
+        _editing.Enabled = _formEnabled;
+        _editing.ModifiedAtUtc = Clock.UtcNow;
+        _editing.ModifiedBy = CurrentUser.AuditName;
+        Audit.Log(AuditActions.SettingsChanged, nameof(EmailTemplate), _editing.Id.ToString(), newValue: _editing.Key);
+        await Db.SaveChangesAsync();
+        _message = "Template saved.";
+    }
+}

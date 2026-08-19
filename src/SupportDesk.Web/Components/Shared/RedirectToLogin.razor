@@ -1,0 +1,12 @@
+@inject NavigationManager Navigation
+@inject IConfiguration Configuration
+
+@code {
+    protected override void OnInitialized()
+    {
+        var devMode = string.Equals(Configuration["Auth:Mode"], "Development", StringComparison.OrdinalIgnoreCase);
+        var returnUrl = Uri.EscapeDataString(new Uri(Navigation.Uri).PathAndQuery);
+        var target = devMode ? "/dev-login" : $"/auth/challenge?returnUrl={returnUrl}";
+        Navigation.NavigateTo(target, forceLoad: true);
+    }
+}

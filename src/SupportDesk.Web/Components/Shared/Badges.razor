@@ -1,0 +1,22 @@
+@* Status and priority badges: color + icon + text (never color alone). *@
+@code {
+    public static (string Css, string Icon) StatusStyle(TicketStatus status) => status switch
+    {
+        TicketStatus.New => ("bg-info-subtle text-info-emphasis border border-info-subtle", "bi-envelope-plus"),
+        TicketStatus.Open => ("bg-primary-subtle text-primary-emphasis border border-primary-subtle", "bi-folder2-open"),
+        TicketStatus.PendingCustomer => ("bg-warning-subtle text-warning-emphasis border border-warning-subtle", "bi-hourglass-split"),
+        TicketStatus.PendingInternal => ("bg-secondary-subtle text-secondary-emphasis border border-secondary-subtle", "bi-hourglass"),
+        TicketStatus.Resolved => ("bg-success-subtle text-success-emphasis border border-success-subtle", "bi-check-circle"),
+        TicketStatus.Closed => ("bg-dark-subtle text-dark-emphasis border border-dark-subtle", "bi-archive"),
+        _ => ("bg-light text-dark", "bi-question"),
+    };
+
+    public static (string Css, string Icon) PriorityStyle(TicketPriority priority) => priority switch
+    {
+        TicketPriority.Low => ("text-secondary", "bi-arrow-down-circle"),
+        TicketPriority.Normal => ("text-primary", "bi-dash-circle"),
+        TicketPriority.High => ("text-warning", "bi-arrow-up-circle"),
+        TicketPriority.Critical => ("text-danger fw-semibold", "bi-exclamation-triangle-fill"),
+        _ => ("text-secondary", "bi-dash"),
+    };
+}

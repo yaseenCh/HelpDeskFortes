@@ -1,0 +1,63 @@
+@page "/admin/audit"
+@attribute [Authorize(Roles = "Admin")]
+@inject AuditService Audit
+
+<PageTitle>Audit Logs — SupportDesk</PageTitle>
+
+<div class="d-flex align-items-center gap-2 mb-3">
+    <h1 class="h4 mb-0">Audit Logs</h1>
+    <input class="form-control form-control-sm w-auto ms-auto" placeholder="Filter by entity (e.g. Ticket)" @bind="_entity" @bind:after="ReloadFirstPage" />
+</div>
+
+<div class="sd-card">
+    <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0">
+            <thead class="table-light">
+                <tr><th>Timestamp (UTC)</th><th>Actor</th><th>Action</th><th>Entity</th><th>Old</th><th>New</th><th>Trace</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var log in _result?.Items ?? [])
+                {
+                    <tr>
+                        <td class="text-nowrap small">@log.TimestampUtc.UtcDateTime.ToString("u")</td>
+                        <td class="small">@log.Actor</td>
+                        <td><code class="small">@log.Action</code></td>
+                        <td class="small">@log.Entity @(log.EntityId is null ? "" : $"({log.EntityId[..Math.Min(8, log.EntityId.Length)]}…)")</td>
+                        <td class="small text-truncate" style="max-width:160px" title="@log.OldValue">@log.OldValue</td>
+                        <td class="small text-truncate" style="max-width:160px" title="@log.NewValue">@log.NewValue</td>
+                        <td class="small text-muted">@(log.TraceId is null ? "" : log.TraceId[..Math.Min(8, log.TraceId.Length)])</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+<div class="mt-3">
+    @if (_result is not null)
+    {
+        <Paginator Page="_result.Page" TotalPages="_result.TotalPages" TotalCount="_result.TotalCount" PageChanged="GoToPage" />
+    }
+</div>
+
+@code {
+    private PagedResult<AuditLog>? _result;
+    private string _entity = "";
+    private int _page = 1;
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+        => _result = await Audit.ListAsync(_page, 50, string.IsNullOrWhiteSpace(_entity) ? null : _entity.Trim());
+
+    private Task ReloadFirstPage()
+    {
+        _page = 1;
+        return ReloadAsync();
+    }
+
+    private Task GoToPage(int page)
+    {
+        _page = page;
+        return ReloadAsync();
+    }
+}

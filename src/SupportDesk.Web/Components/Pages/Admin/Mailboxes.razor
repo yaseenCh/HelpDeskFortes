@@ -1,0 +1,180 @@
+@page "/admin/mailboxes"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject IEmailProvider EmailProvider
+@inject IGraphSubscriptionManager SubscriptionManager
+@inject MailboxSyncService SyncService
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+@inject Microsoft.Extensions.Options.IOptions<SupportDesk.Application.Options.MicrosoftGraphOptions> GraphOptions
+
+<PageTitle>Mailboxes — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Mailboxes &amp; Email Integration</h1>
+
+@if (!GraphOptions.Value.IsConfigured)
+{
+    <div class="alert alert-warning">
+        <i class="bi bi-exclamation-triangle me-1"></i>
+        Microsoft Graph is <b>not configured</b> — email integration runs against the inert development transport.
+        Configure <code>MicrosoftGraph:TenantId / ClientId / ClientSecret</code> (see docs/MICROSOFT-365-SETUP.md).
+    </div>
+}
+
+@if (_message is not null)
+{
+    <div class="alert alert-info alert-dismissible">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+}
+
+@foreach (var mailbox in _mailboxes)
+{
+    <div class="sd-card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+            <h2 class="h6 mb-0"><i class="bi bi-envelope-at me-1"></i>@mailbox.Address</h2>
+            <span class="badge @(mailbox.IsActive ? "bg-success-subtle text-success-emphasis" : "bg-secondary")">@(mailbox.IsActive ? "Active" : "Inactive")</span>
+            @if (mailbox.IsDefault)
+            {
+                <span class="badge bg-primary-subtle text-primary-emphasis">Default</span>
+            }
+            <div class="ms-auto d-flex gap-2">
+                <button class="btn btn-sm btn-outline-primary" disabled="@_busy" @onclick="() => TestConnectionAsync(mailbox)"><i class="bi bi-plug me-1"></i>Test Connection</button>
+                <button class="btn btn-sm btn-outline-success" disabled="@_busy" @onclick="() => SyncNowAsync(mailbox)"><i class="bi bi-arrow-repeat me-1"></i>Synchronize Now</button>
+                <button class="btn btn-sm btn-outline-warning" disabled="@_busy" @onclick="() => RenewSubscriptionAsync(mailbox)"><i class="bi bi-bell me-1"></i>Renew Subscription</button>
+            </div>
+        </div>
+        <div class="row small">
+            <div class="col-md-3"><span class="text-muted">Last sync:</span> @Format(mailbox.LastSyncAtUtc)</div>
+            <div class="col-md-3"><span class="text-muted">Last incoming:</span> @Format(mailbox.LastIncomingEmailAtUtc)</div>
+            <div class="col-md-3"><span class="text-muted">Last outgoing:</span> @Format(mailbox.LastOutgoingEmailAtUtc)</div>
+            <div class="col-md-3">
+                <span class="text-muted">Failed processing:</span>
+                @if (_failedCounts.TryGetValue(mailbox.Id, out var failed) && failed > 0)
+                {
+                    <a href="/admin/email-processing" class="text-danger fw-semibold">@failed</a>
+                }
+                else
+                {
+                    <span>0</span>
+                }
+            </div>
+        </div>
+        @{ var subscription = _subscriptions.GetValueOrDefault(mailbox.Id); }
+        <div class="small mt-1">
+            <span class="text-muted">Graph subscription:</span>
+            @if (subscription is null)
+            {
+                <span class="text-muted">none (polling mode or webhook not yet created)</span>
+            }
+            else
+            {
+                <span>@subscription.GraphSubscriptionId — expires <b class="@(subscription.ExpiresAtUtc < Clock.UtcNow.AddHours(6) ? "text-danger" : null)">@Format(subscription.ExpiresAtUtc)</b></span>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private List<EmailMailbox> _mailboxes = [];
+    private Dictionary<Guid, EmailSubscription> _subscriptions = [];
+    private Dictionary<Guid, int> _failedCounts = [];
+    private string? _message;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _mailboxes = await Db.EmailMailboxes.AsNoTracking().Where(m => !m.IsDeleted).OrderBy(m => m.Address).ToListAsync();
+        _subscriptions = await Db.EmailSubscriptions.AsNoTracking()
+            .Where(s => s.IsActive)
+            .GroupBy(s => s.MailboxId)
+            .Select(g => g.OrderByDescending(s => s.ExpiresAtUtc).First())
+            .ToDictionaryAsync(s => s.MailboxId);
+        _failedCounts = await Db.EmailProcessingLogs.AsNoTracking()
+            .Where(l => l.Status == EmailProcessingStatus.Failed)
+            .GroupBy(l => l.MailboxId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count);
+    }
+
+    private async Task TestConnectionAsync(EmailMailbox mailbox)
+    {
+        _busy = true;
+        try
+        {
+            var ok = await EmailProvider.TestConnectionAsync(mailbox.Address, CancellationToken.None);
+            _message = ok
+                ? $"Connection to {mailbox.Address} OK."
+                : $"Connection to {mailbox.Address} FAILED — check Graph credentials and mailbox permissions.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SyncNowAsync(EmailMailbox mailbox)
+    {
+        _busy = true;
+        try
+        {
+            var processed = await SyncService.SyncMailboxAsync(mailbox.Id, CancellationToken.None);
+            _message = $"Synchronization finished — {processed} new message(s) processed.";
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = "Synchronization failed: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RenewSubscriptionAsync(EmailMailbox mailbox)
+    {
+        _busy = true;
+        try
+        {
+            var existing = await Db.EmailSubscriptions.FirstOrDefaultAsync(s => s.MailboxId == mailbox.Id && s.IsActive);
+            if (existing is null)
+            {
+                var clientState = Guid.NewGuid().ToString("N");
+                var info = await SubscriptionManager.CreateAsync(mailbox.Address, clientState, CancellationToken.None);
+                Db.EmailSubscriptions.Add(new EmailSubscription
+                {
+                    MailboxId = mailbox.Id,
+                    GraphSubscriptionId = info.SubscriptionId,
+                    ClientState = clientState,
+                    ExpiresAtUtc = info.ExpiresAtUtc,
+                    IsActive = true,
+                    CreatedAtUtc = Clock.UtcNow,
+                    CreatedBy = CurrentUser.AuditName,
+                });
+                _message = $"Subscription created, expires {Format(info.ExpiresAtUtc)}.";
+            }
+            else
+            {
+                var info = await SubscriptionManager.RenewAsync(existing.GraphSubscriptionId, CancellationToken.None);
+                existing.ExpiresAtUtc = info.ExpiresAtUtc;
+                existing.LastRenewedAtUtc = Clock.UtcNow;
+                _message = $"Subscription renewed, expires {Format(info.ExpiresAtUtc)}.";
+            }
+
+            await Db.SaveChangesAsync();
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _message = "Subscription operation failed: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Format(DateTimeOffset? value)
+        => value is null ? "never" : value.Value.ToLocalTime().ToString("dd MMM yyyy HH:mm");
+}

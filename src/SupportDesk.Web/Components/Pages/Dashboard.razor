@@ -1,0 +1,134 @@
+@page "/"
+@inject DashboardService DashboardService
+@inject IApplicationDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>Dashboard — SupportDesk</PageTitle>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <h1 class="h4 mb-0">Dashboard</h1>
+    <div class="ms-auto d-flex flex-wrap gap-2">
+        <select class="form-select form-select-sm w-auto" @bind="_period" @bind:after="ReloadAsync">
+            <option value="today">Today</option>
+            <option value="7d">Last 7 days</option>
+            <option value="30d">Last 30 days</option>
+            <option value="month">This month</option>
+            <option value="lastmonth">Last month</option>
+            <option value="all">All time</option>
+        </select>
+        <select class="form-select form-select-sm w-auto" @bind="_teamId" @bind:after="ReloadAsync">
+            <option value="">All teams</option>
+            @foreach (var team in _teams)
+            {
+                <option value="@team.Id">@team.Name</option>
+            }
+        </select>
+        <select class="form-select form-select-sm w-auto" @bind="_consultantId" @bind:after="ReloadAsync">
+            <option value="">All consultants</option>
+            @foreach (var user in _consultants)
+            {
+                <option value="@user.Id">@user.DisplayName</option>
+            }
+        </select>
+        <select class="form-select form-select-sm w-auto" @bind="_priority" @bind:after="ReloadAsync">
+            <option value="">All priorities</option>
+            @foreach (var p in Enum.GetValues<TicketPriority>())
+            {
+                <option value="@p">@p.ToDisplayName()</option>
+            }
+        </select>
+    </div>
+</div>
+
+@if (_data is null)
+{
+    <div class="text-center p-5"><div class="spinner-border text-primary" role="status"></div><div class="text-muted mt-2">Loading dashboard…</div></div>
+}
+else
+{
+    <div class="row g-3 mb-3">
+        @foreach (var (label, count, view, css) in Cards())
+        {
+            <div class="col-6 col-md-3 col-xl">
+                <a class="text-decoration-none" href="/tickets?view=@view">
+                    <div class="sd-card p-3 text-center h-100">
+                        <div class="sd-kpi @css">@count</div>
+                        <div class="sd-kpi-label">@label</div>
+                    </div>
+                </a>
+            </div>
+        }
+    </div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-md-3 col-6"><div class="sd-card p-3"><div class="sd-kpi-label">Avg First Response</div><div class="fs-5">@Hours(_data.AvgFirstResponseMinutes)</div><div class="text-muted small">median @Hours(_data.MedianFirstResponseMinutes)</div></div></div>
+        <div class="col-md-3 col-6"><div class="sd-card p-3"><div class="sd-kpi-label">Avg Resolution</div><div class="fs-5">@Hours(_data.AvgResolutionMinutes)</div><div class="text-muted small">median @Hours(_data.MedianResolutionMinutes)</div></div></div>
+        <div class="col-md-3 col-6"><div class="sd-card p-3"><div class="sd-kpi-label">SLA Compliance</div><div class="fs-5 @(_data.SlaCompliancePercent < 90 ? "text-danger" : "text-success")">@_data.SlaCompliancePercent%</div><div class="text-muted small">reopen rate @_data.ReopenRatePercent%</div></div></div>
+        <div class="col-md-3 col-6"><div class="sd-card p-3"><div class="sd-kpi-label">Backlog</div><div class="fs-5">@_data.BacklogCount</div><div class="text-muted small">avg age @(_data.AvgTicketAgeDays is null ? "—" : $"{_data.AvgTicketAgeDays} d")</div></div></div>
+    </div>
+
+    <div class="row g-3 mb-3">
+        <div class="col-lg-6"><TrendChart Title="Tickets created" Data="_data.CreatedOverTime" /></div>
+        <div class="col-lg-6"><TrendChart Title="Tickets resolved" Data="_data.ResolvedOverTime" Color="#198754" /></div>
+    </div>
+    <div class="row g-3">
+        <div class="col-lg-3 col-md-6"><BarChart Title="By status" Data="_data.ByStatus" /></div>
+        <div class="col-lg-3 col-md-6"><BarChart Title="By team" Data="_data.ByTeam" Color="#6f42c1" /></div>
+        <div class="col-lg-3 col-md-6"><BarChart Title="By consultant" Data="_data.ByConsultant" Color="#fd7e14" /></div>
+        <div class="col-lg-3 col-md-6"><BarChart Title="By priority" Data="_data.ByPriority" Color="#dc3545" /></div>
+    </div>
+}
+
+@code {
+    private DashboardData? _data;
+    private string _period = "30d";
+    private string? _teamId;
+    private string? _consultantId;
+    private string? _priority;
+    private List<SupportTeam> _teams = [];
+    private List<User> _consultants = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted && t.IsActive).OrderBy(t => t.Name).ToListAsync();
+        _consultants = await Db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.IsActive).OrderBy(u => u.DisplayName).ToListAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        var now = DateTimeOffset.UtcNow;
+        (DateTimeOffset? from, DateTimeOffset? to) = _period switch
+        {
+            "today" => (now.Date, (DateTimeOffset?)null),
+            "7d" => (now.AddDays(-7), null),
+            "30d" => (now.AddDays(-30), null),
+            "month" => (new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero), null),
+            "lastmonth" => (new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(-1),
+                (DateTimeOffset?)new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero)),
+            _ => ((DateTimeOffset?)null, (DateTimeOffset?)null),
+        };
+
+        _data = await DashboardService.GetAsync(new DashboardFilter(
+            from, to,
+            Guid.TryParse(_teamId, out var t) ? t : null,
+            Guid.TryParse(_consultantId, out var c) ? c : null,
+            Enum.TryParse<TicketPriority>(_priority, out var p) ? p : null,
+            null), CancellationToken.None);
+    }
+
+    private IEnumerable<(string Label, int Count, string View, string Css)> Cards()
+    {
+        yield return ("New", _data!.NewCount, "New", "text-info");
+        yield return ("Open", _data.OpenCount, "Open", "text-primary");
+        yield return ("Pending", _data.PendingCount, "PendingCustomer", "text-warning");
+        yield return ("Resolved", _data.ResolvedCount, "Resolved", "text-success");
+        yield return ("Closed", _data.ClosedCount, "Closed", "text-secondary");
+        yield return ("Unassigned", _data.UnassignedCount, "Unassigned", "text-dark");
+        yield return ("SLA at risk", _data.SlaAtRiskCount, "SlaAtRisk", "text-warning");
+        yield return ("SLA breached", _data.SlaBreachedCount, "SlaBreached", "text-danger");
+    }
+
+    private static string Hours(double? minutes)
+        => minutes is null ? "—" : minutes < 120 ? $"{minutes:0} min" : $"{minutes / 60.0:0.#} h";
+}

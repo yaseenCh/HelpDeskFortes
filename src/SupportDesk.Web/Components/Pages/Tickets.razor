@@ -1,0 +1,205 @@
+@page "/tickets"
+@inject TicketService TicketService
+@inject IApplicationDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>Tickets — SupportDesk</PageTitle>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <h1 class="h4 mb-0">Tickets</h1>
+    <a class="btn btn-sm btn-primary ms-2" href="/tickets/new"><i class="bi bi-plus-lg me-1"></i>New ticket</a>
+    <div class="ms-auto d-flex gap-2">
+        <div class="input-group input-group-sm" style="width: 280px">
+            <input class="form-control" placeholder="Search subject, requester, body…" @bind="_search" @bind:event="oninput" @onkeydown="OnSearchKey" />
+            <button class="btn btn-outline-secondary" @onclick="ApplySearch" aria-label="Search"><i class="bi bi-search"></i></button>
+        </div>
+    </div>
+</div>
+
+<ul class="nav nav-pills flex-wrap mb-3 gap-1">
+    @foreach (var (view, label) in Views)
+    {
+        <li class="nav-item">
+            <button class="nav-link py-1 px-2 @(view == _view ? "active" : null)" @onclick="() => SetView(view)">@label</button>
+        </li>
+    }
+</ul>
+
+<div class="d-flex flex-wrap gap-2 mb-3">
+    <select class="form-select form-select-sm w-auto" @bind="_teamId" @bind:after="ReloadFirstPageAsync">
+        <option value="">All teams</option>
+        @foreach (var team in _teams)
+        {
+            <option value="@team.Id">@team.Name</option>
+        }
+    </select>
+    <select class="form-select form-select-sm w-auto" @bind="_priority" @bind:after="ReloadFirstPageAsync">
+        <option value="">All priorities</option>
+        @foreach (var p in Enum.GetValues<TicketPriority>())
+        {
+            <option value="@p">@p.ToDisplayName()</option>
+        }
+    </select>
+    <select class="form-select form-select-sm w-auto" @bind="_sortBy" @bind:after="ReloadFirstPageAsync">
+        <option value="LastActivity">Sort: Last activity</option>
+        <option value="Created">Sort: Created</option>
+        <option value="Priority">Sort: Priority</option>
+        <option value="Status">Sort: Status</option>
+        <option value="TicketNumber">Sort: Number</option>
+    </select>
+    <select class="form-select form-select-sm w-auto" @bind="_pageSize" @bind:after="ReloadFirstPageAsync">
+        <option value="10">10 / page</option>
+        <option value="25">25 / page</option>
+        <option value="50">50 / page</option>
+        <option value="100">100 / page</option>
+    </select>
+</div>
+
+@if (_result is null)
+{
+    <div class="text-center p-5"><div class="spinner-border text-primary" role="status"></div></div>
+}
+else if (_result.Items.Count == 0)
+{
+    <div class="sd-card p-5 text-center text-muted">
+        <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+        No tickets match the current filters.
+    </div>
+}
+else
+{
+    <div class="sd-card">
+        <div class="table-responsive">
+            <table class="table table-hover table-tickets mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Ticket</th>
+                        <th>Subject</th>
+                        <th>Status</th>
+                        <th>Priority</th>
+                        <th>Requester</th>
+                        <th>Team</th>
+                        <th>Assignee</th>
+                        <th>SLA</th>
+                        <th>Last activity</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var t in _result.Items)
+                    {
+                        <tr role="button" @onclick="@(() => Navigation.NavigateTo($"/tickets/{t.Id}"))">
+                            <td class="text-nowrap"><a href="/tickets/@t.Id" class="fw-semibold text-decoration-none">@t.TicketNumber</a></td>
+                            <td class="text-truncate" style="max-width: 320px" title="@t.Subject">@t.Subject</td>
+                            <td><StatusBadge Status="t.Status" /></td>
+                            <td><PriorityBadge Priority="t.Priority" /></td>
+                            <td class="text-truncate" style="max-width: 180px">@(t.RequesterName ?? t.RequesterEmail)</td>
+                            <td>@(t.TeamName ?? "—")</td>
+                            <td>@(t.AssignedToName ?? "Unassigned")</td>
+                            <td>
+                                @if (t.SlaBreached)
+                                {
+                                    <span class="badge bg-danger"><i class="bi bi-alarm me-1"></i>Breached</span>
+                                }
+                                else if (t.ResolutionDueAtUtc is not null && t.Status is not TicketStatus.Resolved and not TicketStatus.Closed)
+                                {
+                                    <span class="small text-muted" title="Resolution due">due @t.ResolutionDueAtUtc.Value.ToLocalTime().ToString("dd MMM HH:mm")</span>
+                                }
+                                else
+                                {
+                                    <span class="text-muted">—</span>
+                                }
+                            </td>
+                            <td class="text-nowrap small text-muted">@t.LastActivityAtUtc.ToLocalTime().ToString("dd MMM HH:mm")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="mt-3">
+        <Paginator Page="_result.Page" TotalPages="_result.TotalPages" TotalCount="_result.TotalCount" PageChanged="GoToPage" />
+    </div>
+}
+
+@code {
+    private static readonly (TicketView View, string Label)[] Views =
+    [
+        (TicketView.All, "All"),
+        (TicketView.MyTickets, "My Tickets"),
+        (TicketView.MyTeamTickets, "My Team"),
+        (TicketView.Unassigned, "Unassigned"),
+        (TicketView.New, "New"),
+        (TicketView.Open, "Open"),
+        (TicketView.PendingCustomer, "Pending Customer"),
+        (TicketView.PendingInternal, "Pending Internal"),
+        (TicketView.Resolved, "Resolved"),
+        (TicketView.Closed, "Closed"),
+        (TicketView.SlaAtRisk, "SLA At Risk"),
+        (TicketView.SlaBreached, "SLA Breached"),
+    ];
+
+    [SupplyParameterFromQuery(Name = "view")] public string? ViewParam { get; set; }
+
+    private PagedResult<TicketListItemDto>? _result;
+    private TicketView _view = TicketView.All;
+    private string _search = "";
+    private string? _appliedSearch;
+    private string? _teamId;
+    private string? _priority;
+    private string _sortBy = "LastActivity";
+    private int _pageSize = 25;
+    private int _page = 1;
+    private List<SupportTeam> _teams = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Enum.TryParse<TicketView>(ViewParam, ignoreCase: true, out var v))
+        {
+            _view = v;
+        }
+
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted).OrderBy(t => t.Name).ToListAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        _result = await TicketService.ListAsync(new TicketListFilter
+        {
+            View = _view,
+            Search = _appliedSearch,
+            TeamId = Guid.TryParse(_teamId, out var t) ? t : null,
+            Priority = Enum.TryParse<TicketPriority>(_priority, out var p) ? p : null,
+            SortBy = _sortBy,
+            SortDescending = true,
+            Page = _page,
+            PageSize = _pageSize,
+        }, CancellationToken.None);
+    }
+
+    private Task ReloadFirstPageAsync()
+    {
+        _page = 1;
+        return ReloadAsync();
+    }
+
+    private Task SetView(TicketView view)
+    {
+        _view = view;
+        return ReloadFirstPageAsync();
+    }
+
+    private Task ApplySearch()
+    {
+        _appliedSearch = string.IsNullOrWhiteSpace(_search) ? null : _search;
+        return ReloadFirstPageAsync();
+    }
+
+    private Task OnSearchKey(KeyboardEventArgs e) => e.Key == "Enter" ? ApplySearch() : Task.CompletedTask;
+
+    private Task GoToPage(int page)
+    {
+        _page = page;
+        return ReloadAsync();
+    }
+}

@@ -1,0 +1,7 @@
+<span class="@Badges.PriorityStyle(Priority).Css text-nowrap">
+    <i class="bi @Badges.PriorityStyle(Priority).Icon me-1"></i>@Priority.ToDisplayName()
+</span>
+
+@code {
+    [Parameter, EditorRequired] public TicketPriority Priority { get; set; }
+}

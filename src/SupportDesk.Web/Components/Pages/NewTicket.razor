@@ -1,0 +1,111 @@
+@page "/tickets/new"
+@inject TicketService TicketService
+@inject IApplicationDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>New ticket — SupportDesk</PageTitle>
+
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb mb-2">
+        <li class="breadcrumb-item"><a href="/tickets">Tickets</a></li>
+        <li class="breadcrumb-item active">New</li>
+    </ol>
+</nav>
+
+<h1 class="h4 mb-3">Create ticket</h1>
+
+<div class="sd-card p-3" style="max-width: 640px">
+    @if (_error is not null)
+    {
+        <div class="alert alert-danger">@_error</div>
+    }
+    <div class="mb-2">
+        <label class="form-label">Subject <span class="text-danger">*</span></label>
+        <input class="form-control" @bind="_subject" />
+    </div>
+    <div class="mb-2">
+        <label class="form-label">Requester email <span class="text-danger">*</span></label>
+        <input class="form-control" type="email" @bind="_requesterEmail" />
+    </div>
+    <div class="mb-2">
+        <label class="form-label">Requester name</label>
+        <input class="form-control" @bind="_requesterName" />
+    </div>
+    <div class="row">
+        <div class="col-md-6 mb-2">
+            <label class="form-label">Team</label>
+            <select class="form-select" @bind="_teamId">
+                <option value="">Route automatically / unassigned</option>
+                @foreach (var team in _teams)
+                {
+                    <option value="@team.Id">@team.Name</option>
+                }
+            </select>
+        </div>
+        <div class="col-md-6 mb-2">
+            <label class="form-label">Priority</label>
+            <select class="form-select" @bind="_priority">
+                @foreach (var p in Enum.GetValues<TicketPriority>())
+                {
+                    <option value="@p" selected="@(p == TicketPriority.Normal)">@p.ToDisplayName()</option>
+                }
+            </select>
+        </div>
+    </div>
+    <div class="mb-3">
+        <label class="form-label">Description (stored as internal note)</label>
+        <textarea class="form-control" rows="4" @bind="_body"></textarea>
+    </div>
+    <button class="btn btn-primary" disabled="@_busy" @onclick="CreateAsync"><i class="bi bi-plus-lg me-1"></i>Create ticket</button>
+</div>
+
+@code {
+    private string _subject = "";
+    private string _requesterEmail = "";
+    private string _requesterName = "";
+    private string _body = "";
+    private string? _teamId;
+    private string _priority = nameof(TicketPriority.Normal);
+    private string? _error;
+    private bool _busy;
+    private List<SupportTeam> _teams = [];
+
+    protected override async Task OnInitializedAsync()
+        => _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted && t.IsActive).OrderBy(t => t.Name).ToListAsync();
+
+    private async Task CreateAsync()
+    {
+        _error = null;
+        if (string.IsNullOrWhiteSpace(_subject))
+        {
+            _error = "Subject is required.";
+            return;
+        }
+
+        if (!System.Net.Mail.MailAddress.TryCreate(_requesterEmail, out _))
+        {
+            _error = "A valid requester email is required.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var ticket = await TicketService.CreateManualAsync(new CreateTicketRequest
+            {
+                Subject = _subject,
+                RequesterEmail = _requesterEmail,
+                RequesterName = string.IsNullOrWhiteSpace(_requesterName) ? null : _requesterName,
+                Body = string.IsNullOrWhiteSpace(_body) ? null : _body,
+                TeamId = Guid.TryParse(_teamId, out var t) ? t : null,
+                Priority = Enum.Parse<TicketPriority>(_priority),
+            }, CancellationToken.None);
+            Navigation.NavigateTo($"/tickets/{ticket.Id}");
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+            _busy = false;
+        }
+    }
+}
