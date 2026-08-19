@@ -52,6 +52,7 @@ public class MaintenanceService
             .Where(t => t.Status == TicketStatus.Resolved &&
                         t.ResolvedAtUtc != null && t.ResolvedAtUtc < cutoff &&
                         t.LastCustomerActivityAtUtc < cutoff)
+            .OrderBy(t => t.ResolvedAtUtc)
             .Take(200)
             .ToListAsync(ct);
 
