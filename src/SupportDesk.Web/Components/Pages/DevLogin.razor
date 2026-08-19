@@ -19,7 +19,7 @@
                 <p class="text-muted small">Development login — pick a seeded user. This screen exists only in the Development environment.</p>
                 @foreach (var user in _users)
                 {
-                    <form method="post" action="/dev-login" class="mb-2">
+                    <form method="post" action="/auth/dev-login" class="mb-2">
                         <input type="hidden" name="email" value="@user.Email" />
                         <button type="submit" class="btn btn-outline-primary w-100 text-start">
                             <i class="bi @(user.IsAdmin ? "bi-shield-lock" : "bi-person") me-2"></i>

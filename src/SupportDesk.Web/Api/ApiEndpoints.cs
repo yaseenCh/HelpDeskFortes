@@ -121,8 +121,8 @@ public sealed class TicketListQuery
     public TicketPriority? Priority { get; set; }
     public string? SortBy { get; set; }
     public bool? SortDescending { get; set; }
-    public int Page { get; set; } = 1;
-    public int PageSize { get; set; } = 25;
+    public int? Page { get; set; }
+    public int? PageSize { get; set; }
 
     public TicketListFilter ToFilter() => new()
     {
@@ -134,8 +134,8 @@ public sealed class TicketListQuery
         Priority = Priority,
         SortBy = SortBy ?? "LastActivity",
         SortDescending = SortDescending ?? true,
-        Page = Page,
-        PageSize = PageSize,
+        Page = Page ?? 1,
+        PageSize = PageSize ?? 25,
     };
 }
 

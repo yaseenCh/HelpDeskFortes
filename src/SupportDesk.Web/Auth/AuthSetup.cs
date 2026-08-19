@@ -121,7 +121,7 @@ public static class AuthSetup
     /// <summary>Maps development-only login endpoints. Never mapped outside Development.</summary>
     public static void MapDevAuthEndpoints(this WebApplication app)
     {
-        app.MapPost("/dev-login", async (HttpContext http, IServiceProvider services) =>
+        app.MapPost("/auth/dev-login", async (HttpContext http, IServiceProvider services) =>
         {
             var form = await http.Request.ReadFormAsync();
             var email = form["email"].ToString().Trim().ToLowerInvariant();
