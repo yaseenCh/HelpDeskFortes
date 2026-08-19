@@ -68,7 +68,7 @@ public class SupportDeskE2ETests
 
         // 5. Internal note.
         await page.GetByRole(AriaRole.Button, new() { Name = "Internal Note" }).ClickAsync();
-        await page.Locator("textarea").First.FillAsync("Internal-only investigation note");
+        await page.Locator("textarea[placeholder^='Internal note']").FillAsync("Internal-only investigation note");
         await page.GetByRole(AriaRole.Button, new() { Name = "Add internal note" }).ClickAsync();
         await Assertions.Expect(page.Locator(".alert-success")).ToContainTextAsync("Internal note added", new() { Timeout = 20000 });
         await Assertions.Expect(page.Locator(".sd-timeline-entry.note").First).ToContainTextAsync("Internal-only investigation note");

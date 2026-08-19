@@ -21,7 +21,7 @@ exclude=(
 )
 
 for pattern in "${patterns[@]}"; do
-  if git grep -nE "$pattern" -- . "${exclude[@]}" | grep -vE 'supportdesk-secret|change-me|Password=supportdesk|POSTGRES_PASSWORD|MINIO_ROOT_PASSWORD|Password=\$|Username=supportdesk'; then
+  if git grep -nE -e "$pattern" -- . "${exclude[@]}" | grep -vE 'supportdesk-secret|change-me|Password=supportdesk|POSTGRES_PASSWORD|MINIO_ROOT_PASSWORD|Password=\$|Username=supportdesk'; then
     echo "Potential secret matching pattern: $pattern"
     violations=1
   fi

@@ -26,10 +26,15 @@ public sealed class E2EFixture : IAsyncLifetime
         _storagePath = Path.Combine(Path.GetTempPath(), $"sd-e2e-{Guid.NewGuid():N}");
         var repoRoot = FindRepoRoot();
 
+        // Run the web app in the same configuration this test assembly was built with.
+        var configuration = AppContext.BaseDirectory.Contains(
+            $"{Path.DirectorySeparatorChar}Release{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase)
+            ? "Release"
+            : "Debug";
         var startInfo = new ProcessStartInfo
         {
             FileName = "dotnet",
-            Arguments = "run --no-build --no-launch-profile --project src/SupportDesk.Web",
+            Arguments = $"run --no-build --no-launch-profile -c {configuration} --project src/SupportDesk.Web",
             WorkingDirectory = repoRoot,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
