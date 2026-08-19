@@ -20,4 +20,10 @@
     <Using Include="Xunit" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SupportDesk.Infrastructure\SupportDesk.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\SupportDesk.Web\SupportDesk.Web.csproj" />
+    <ProjectReference Include="..\..\src\SupportDesk.Worker\SupportDesk.Worker.csproj" />
+  </ItemGroup>
+
 </Project>
