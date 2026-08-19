@@ -145,9 +145,14 @@ public sealed class AuthOptions
 {
     public const string SectionName = "Auth";
 
-    /// <summary>"Entra" for OpenID Connect against Microsoft Entra ID, "Development" for the
-    /// local development login. Development mode refuses to start outside the Development environment.</summary>
-    public string Mode { get; set; } = "Entra";
+    /// <summary>"Local" for email+password login, "Entra" for OpenID Connect against
+    /// Microsoft Entra ID, "Development" for the seeded-user development login
+    /// (refuses to start outside the Development environment).</summary>
+    public string Mode { get; set; } = "Local";
+
+    /// <summary>Initial password assigned to seeded local accounts. Users should change
+    /// it (admins reset passwords on the Consultants page).</summary>
+    public string SeedUserPassword { get; set; } = "ChangeMe@123";
 
     public string? TenantId { get; set; }
     public string? ClientId { get; set; }

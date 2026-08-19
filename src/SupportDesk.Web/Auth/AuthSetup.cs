@@ -17,32 +17,34 @@ public static class AuthSetup
     {
         var authOptions = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
         var developmentAuth = string.Equals(authOptions.Mode, "Development", StringComparison.OrdinalIgnoreCase);
+        var localAuth = string.Equals(authOptions.Mode, "Local", StringComparison.OrdinalIgnoreCase);
+        var entraAuth = !developmentAuth && !localAuth;
 
         // Development login must never be active outside the Development environment.
         if (developmentAuth && !builder.Environment.IsDevelopment())
         {
             throw new InvalidOperationException(
-                "Auth:Mode=Development is only allowed in the Development environment. Configure Microsoft Entra (Auth:Mode=Entra) for production.");
+                "Auth:Mode=Development is only allowed in the Development environment. Use Auth:Mode=Local or Auth:Mode=Entra for production.");
         }
 
-        if (!developmentAuth &&
+        if (entraAuth &&
             (string.IsNullOrWhiteSpace(authOptions.TenantId) || string.IsNullOrWhiteSpace(authOptions.ClientId)))
         {
             throw new InvalidOperationException(
-                "Auth:Mode=Entra requires Auth:TenantId and Auth:ClientId. For local development set Auth:Mode=Development.");
+                "Auth:Mode=Entra requires Auth:TenantId and Auth:ClientId. Use Auth:Mode=Local for email+password login.");
         }
 
         var authBuilder = builder.Services
             .AddAuthentication(options =>
             {
                 options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
-                options.DefaultChallengeScheme = developmentAuth
-                    ? CookieAuthenticationDefaults.AuthenticationScheme
-                    : EntraScheme;
+                options.DefaultChallengeScheme = entraAuth
+                    ? EntraScheme
+                    : CookieAuthenticationDefaults.AuthenticationScheme;
             })
             .AddCookie(options =>
             {
-                options.LoginPath = developmentAuth ? "/dev-login" : "/auth/challenge";
+                options.LoginPath = developmentAuth ? "/dev-login" : localAuth ? "/login" : "/auth/challenge";
                 options.AccessDeniedPath = "/access-denied";
                 options.Cookie.Name = "SupportDesk.Auth";
                 options.Cookie.HttpOnly = true;
@@ -54,7 +56,7 @@ public static class AuthSetup
                 options.SlidingExpiration = true;
             });
 
-        if (!developmentAuth)
+        if (entraAuth)
         {
             authBuilder.AddOpenIdConnect(EntraScheme, options =>
             {
@@ -156,9 +158,9 @@ public static class AuthSetup
         }).AllowAnonymous().DisableAntiforgery();
     }
 
-    public static void MapAuthEndpoints(this WebApplication app, bool developmentAuth)
+    public static void MapAuthEndpoints(this WebApplication app, string authMode)
     {
-        if (!developmentAuth)
+        if (string.Equals(authMode, "Entra", StringComparison.OrdinalIgnoreCase))
         {
             app.MapGet("/auth/challenge", (HttpContext http, string? returnUrl) =>
                 Results.Challenge(
@@ -166,11 +168,70 @@ public static class AuthSetup
                     [EntraScheme])).AllowAnonymous();
         }
 
+        if (string.Equals(authMode, "Local", StringComparison.OrdinalIgnoreCase))
+        {
+            app.MapLocalLoginEndpoint();
+        }
+
         app.MapPost("/auth/logout", async (HttpContext http) =>
         {
             await http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return Results.Redirect("/");
         }).DisableAntiforgery();
+    }
+
+    /// <summary>Email + password login against the local user table (PBKDF2 hashes).
+    /// Roles come from the database; rate limited to slow down guessing.</summary>
+    private static void MapLocalLoginEndpoint(this WebApplication app)
+    {
+        app.MapPost("/auth/login", async (HttpContext http, IServiceProvider services) =>
+        {
+            var form = await http.Request.ReadFormAsync();
+            var email = form["email"].ToString().Trim().ToLowerInvariant();
+            var password = form["password"].ToString();
+            if (email.Length == 0 || password.Length == 0)
+            {
+                return Results.Redirect("/login?error=1");
+            }
+
+            var db = services.GetRequiredService<SupportDesk.Application.Abstractions.IApplicationDbContext>();
+            var hasher = services.GetRequiredService<Microsoft.AspNetCore.Identity.IPasswordHasher<SupportDesk.Domain.Entities.User>>();
+
+            var user = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.FirstOrDefaultAsync(
+                db.Users, u => u.Email == email && u.IsActive && !u.IsDeleted);
+            if (user?.PasswordHash is null)
+            {
+                return Results.Redirect("/login?error=1");
+            }
+
+            var result = hasher.VerifyHashedPassword(user, user.PasswordHash, password);
+            if (result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.Failed)
+            {
+                return Results.Redirect("/login?error=1");
+            }
+
+            if (result == Microsoft.AspNetCore.Identity.PasswordVerificationResult.SuccessRehashNeeded)
+            {
+                user.PasswordHash = hasher.HashPassword(user, password);
+                await db.SaveChangesAsync();
+            }
+
+            var isAdmin = await Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions
+                .AnyAsync(db.UserRoles, r => r.UserId == user.Id && r.Role!.Name == Role.Admin);
+
+            var identity = new ClaimsIdentity(CookieAuthenticationDefaults.AuthenticationScheme);
+            identity.AddClaim(new Claim(ClaimTypes.Name, user.DisplayName));
+            identity.AddClaim(new Claim(ClaimTypes.Email, user.Email));
+            identity.AddClaim(new Claim(SupportDeskClaims.UserId, user.Id.ToString()));
+            identity.AddClaim(new Claim(ClaimTypes.Role, Role.Consultant));
+            if (isAdmin)
+            {
+                identity.AddClaim(new Claim(ClaimTypes.Role, Role.Admin));
+            }
+
+            await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+            return Results.Redirect("/");
+        }).AllowAnonymous().DisableAntiforgery().RequireRateLimiting("public");
     }
 
     private static string SafeReturnUrl(string? returnUrl)

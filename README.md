@@ -86,7 +86,16 @@ dotnet run --project src/SupportDesk.Web
 dotnet run --project src/SupportDesk.Worker
 ```
 
-Open the printed URL and sign in on the **development login** screen (e.g. *Alice Admin*). Development authentication is refused outside the `Development` environment.
+Open the printed URL and sign in with email + password on the login screen. Seeded accounts (initial password `ChangeMe@123` — change it via **Administration → Consultants**):
+
+| Account | Role / team |
+|---|---|
+| `admin@systemsltd.com` | Administrator |
+| `syed.ahsanali@systemsltd.com` (Ahsan Ali) | Consultant — SAP FICO |
+| `zeeshan.azhar@systemsltd.com` (Zeeshan Azhar) | Consultant — SAP SD |
+| `kabir.tareen@systemsltd.com` (Kabir Khan) | Consultant — SAP MM |
+
+Authentication modes (`Auth:Mode`): **`Local`** (default — email/password against the user table, PBKDF2 hashes), **`Entra`** (Microsoft Entra ID OIDC), **`Development`** (seeded-user quick login; refused outside the Development environment).
 
 Development seeds: the 5 SAP teams, routing rules, SLA policies, business calendar (Mon–Fri 08:00–17:00 Asia/Dubai), email templates, one admin and five consultants. No fake tickets are ever seeded in production.
 

@@ -4,9 +4,14 @@
 @code {
     protected override void OnInitialized()
     {
-        var devMode = string.Equals(Configuration["Auth:Mode"], "Development", StringComparison.OrdinalIgnoreCase);
+        var mode = Configuration["Auth:Mode"] ?? "Local";
         var returnUrl = Uri.EscapeDataString(new Uri(Navigation.Uri).PathAndQuery);
-        var target = devMode ? "/dev-login" : $"/auth/challenge?returnUrl={returnUrl}";
+        var target = mode.ToLowerInvariant() switch
+        {
+            "development" => "/dev-login",
+            "entra" => $"/auth/challenge?returnUrl={returnUrl}",
+            _ => "/login",
+        };
         Navigation.NavigateTo(target, forceLoad: true);
     }
 }

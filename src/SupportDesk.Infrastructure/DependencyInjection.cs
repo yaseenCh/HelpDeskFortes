@@ -81,6 +81,9 @@ public static class DependencyInjection
 
         // ----- Security / reporting / jobs
         services.AddSingleton<IHtmlSanitizerService, HtmlSanitizerService>();
+        // PBKDF2 password hashing for local email+password login.
+        services.AddSingleton<Microsoft.AspNetCore.Identity.IPasswordHasher<SupportDesk.Domain.Entities.User>,
+            Microsoft.AspNetCore.Identity.PasswordHasher<SupportDesk.Domain.Entities.User>>();
         services.AddSingleton<IExcelExporter, ExcelExporter>();
         services.AddScoped<IBackgroundJobService, BackgroundJobService>();
 

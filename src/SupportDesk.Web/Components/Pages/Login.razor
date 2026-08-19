@@ -1,0 +1,46 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@layout Layout.EmptyLayout
+
+<PageTitle>Sign in — SupportDesk</PageTitle>
+
+<div class="sd-login-bg d-flex align-items-center justify-content-center" style="min-height: 100vh">
+    <div class="card shadow-lg border-0" style="width: 400px; border-radius: 1rem">
+        <div class="card-body p-4 p-md-5">
+            <div class="text-center mb-4">
+                <div class="sd-login-logo mx-auto mb-3"><i class="bi bi-life-preserver"></i></div>
+                <h1 class="h4 mb-1 fw-bold">SupportDesk</h1>
+                <div class="text-muted small">Sign in to your account</div>
+            </div>
+
+            @if (Error is not null)
+            {
+                <div class="alert alert-danger py-2 small">
+                    <i class="bi bi-exclamation-circle me-1"></i>Invalid email or password.
+                </div>
+            }
+
+            <form method="post" action="/auth/login">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold" for="email">Email</label>
+                    <input class="form-control" type="email" id="email" name="email" placeholder="you@company.com" required autofocus />
+                </div>
+                <div class="mb-4">
+                    <label class="form-label small fw-semibold" for="password">Password</label>
+                    <input class="form-control" type="password" id="password" name="password" placeholder="••••••••" required />
+                </div>
+                <button type="submit" class="btn btn-primary w-100 py-2 fw-semibold">
+                    <i class="bi bi-box-arrow-in-right me-1"></i>Sign in
+                </button>
+            </form>
+
+            <div class="text-center text-muted small mt-4">
+                Forgot your password? Contact your administrator.
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")] public string? Error { get; set; }
+}

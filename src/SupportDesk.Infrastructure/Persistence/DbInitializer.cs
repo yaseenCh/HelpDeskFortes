@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -14,17 +15,23 @@ public class DbInitializer
     private readonly SupportDeskDbContext _db;
     private readonly MailboxOptions _mailboxOptions;
     private readonly TicketOptions _ticketOptions;
+    private readonly AuthOptions _authOptions;
+    private readonly IPasswordHasher<User> _passwordHasher;
     private readonly ILogger<DbInitializer> _logger;
 
     public DbInitializer(
         SupportDeskDbContext db,
         IOptions<MailboxOptions> mailboxOptions,
         IOptions<TicketOptions> ticketOptions,
+        IOptions<AuthOptions> authOptions,
+        IPasswordHasher<User> passwordHasher,
         ILogger<DbInitializer> logger)
     {
         _db = db;
         _mailboxOptions = mailboxOptions.Value;
         _ticketOptions = ticketOptions.Value;
+        _authOptions = authOptions.Value;
+        _passwordHasher = passwordHasher;
         _logger = logger;
     }
 
@@ -41,10 +48,55 @@ public class DbInitializer
         }
 
         await SeedReferenceDataAsync(ct);
+        await SeedStaffAccountsAsync(ct);
         if (seedDevelopmentData)
         {
             await SeedDevelopmentDataAsync(ct);
         }
+    }
+
+    /// <summary>Idempotently creates the real staff accounts (admin + consultants) with
+    /// local passwords and team memberships. Existing users are never modified, so
+    /// password changes made through the admin UI stick.</summary>
+    private async Task SeedStaffAccountsAsync(CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var adminRole = await _db.Roles.FirstAsync(r => r.Name == Role.Admin, ct);
+        var consultantRole = await _db.Roles.FirstAsync(r => r.Name == Role.Consultant, ct);
+        var teams = await _db.SupportTeams.Where(t => !t.IsDeleted).ToListAsync(ct);
+
+        async Task EnsureUserAsync(string email, string displayName, bool isAdmin, string? teamName)
+        {
+            var normalized = email.Trim().ToLowerInvariant();
+            var user = await _db.Users.Include(u => u.Roles)
+                .FirstOrDefaultAsync(u => u.Email == normalized, ct);
+            if (user is null)
+            {
+                user = new User { Email = normalized, DisplayName = displayName, CreatedAtUtc = now, CreatedBy = "seed" };
+                user.PasswordHash = _passwordHasher.HashPassword(user, _authOptions.SeedUserPassword);
+                _db.Users.Add(user);
+                _db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = consultantRole.Id });
+                if (isAdmin)
+                {
+                    _db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = adminRole.Id });
+                }
+
+                _logger.LogInformation("Seeded staff account {Email}", normalized);
+            }
+
+            if (teamName is not null && teams.FirstOrDefault(t => t.Name == teamName) is { } team &&
+                !await _db.SupportTeamMembers.AnyAsync(m => m.UserId == user.Id && m.SupportTeamId == team.Id, ct))
+            {
+                _db.SupportTeamMembers.Add(new SupportTeamMember { SupportTeamId = team.Id, UserId = user.Id, AddedAtUtc = now, AddedBy = "seed" });
+            }
+        }
+
+        await EnsureUserAsync("admin@systemsltd.com", "Administrator", isAdmin: true, teamName: null);
+        await EnsureUserAsync("syed.ahsanali@systemsltd.com", "Ahsan Ali", isAdmin: false, teamName: "SAP FICO");
+        await EnsureUserAsync("zeeshan.azhar@systemsltd.com", "Zeeshan Azhar", isAdmin: false, teamName: "SAP SD");
+        await EnsureUserAsync("kabir.tareen@systemsltd.com", "Kabir Khan", isAdmin: false, teamName: "SAP MM");
+
+        await _db.SaveChangesAsync(ct);
     }
 
     private async Task SeedReferenceDataAsync(CancellationToken ct)
@@ -234,7 +286,7 @@ public class DbInitializer
 
     private async Task SeedDevelopmentDataAsync(CancellationToken ct)
     {
-        if (await _db.Users.AnyAsync(ct))
+        if (await _db.Users.AnyAsync(u => u.Email == "admin@supportdesk.local", ct))
         {
             return;
         }

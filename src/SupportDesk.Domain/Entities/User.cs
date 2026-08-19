@@ -13,6 +13,10 @@ public class User : AuditableEntity, ISoftDeletable
     public required string DisplayName { get; set; }
     public bool IsActive { get; set; } = true;
 
+    /// <summary>PBKDF2 hash for local (email + password) login. Null when the user
+    /// signs in exclusively through Entra ID / development login.</summary>
+    public string? PasswordHash { get; set; }
+
     public bool IsDeleted { get; set; }
     public DateTimeOffset? DeletedAtUtc { get; set; }
     public string? DeletedBy { get; set; }

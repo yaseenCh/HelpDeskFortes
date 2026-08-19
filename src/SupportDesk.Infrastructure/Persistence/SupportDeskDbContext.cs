@@ -62,6 +62,7 @@ public class SupportDeskDbContext : DbContext, IApplicationDbContext
             e.Property(x => x.Email).HasMaxLength(320);
             e.Property(x => x.DisplayName).HasMaxLength(200);
             e.Property(x => x.ExternalObjectId).HasMaxLength(64);
+            e.Property(x => x.PasswordHash).HasMaxLength(500);
         });
 
         b.Entity<Role>(e =>

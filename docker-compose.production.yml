@@ -26,7 +26,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ConnectionStrings__DefaultConnection: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-supportdesk};Username=${POSTGRES_USER:-supportdesk};Password=${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
-      Auth__Mode: Entra
+      Auth__Mode: ${AUTH_MODE:-Local}
       Auth__TenantId: ${ENTRA_TENANT_ID:-}
       Auth__ClientId: ${ENTRA_CLIENT_ID:-}
       Auth__ClientSecret: ${ENTRA_CLIENT_SECRET:-}

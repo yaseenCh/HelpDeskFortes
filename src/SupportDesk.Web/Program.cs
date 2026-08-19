@@ -126,7 +126,7 @@ app.MapHealthChecks("/health/ready", new Microsoft.AspNetCore.Diagnostics.Health
 app.MapSupportDeskApi();
 app.MapGraphWebhook();
 app.MapPublicEndpoints();
-app.MapAuthEndpoints(developmentAuth);
+app.MapAuthEndpoints(authOptions.Mode);
 if (developmentAuth && app.Environment.IsDevelopment())
 {
     app.MapDevAuthEndpoints();

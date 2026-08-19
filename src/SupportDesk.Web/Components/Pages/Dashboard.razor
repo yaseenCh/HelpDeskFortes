@@ -47,12 +47,13 @@
 else
 {
     <div class="row g-3 mb-3">
-        @foreach (var (label, count, view, css) in Cards())
+        @foreach (var (label, count, view, color, icon) in Cards())
         {
             <div class="col-6 col-md-3 col-xl">
                 <a class="text-decoration-none" href="/tickets?view=@view">
-                    <div class="sd-card p-3 text-center h-100">
-                        <div class="sd-kpi @css">@count</div>
+                    <div class="sd-card sd-kpi-card h-100" style="--kpi-color: @color">
+                        <div class="sd-kpi-icon"><i class="bi @icon"></i></div>
+                        <div class="sd-kpi">@count</div>
                         <div class="sd-kpi-label">@label</div>
                     </div>
                 </a>
@@ -117,16 +118,16 @@ else
             null), CancellationToken.None);
     }
 
-    private IEnumerable<(string Label, int Count, string View, string Css)> Cards()
+    private IEnumerable<(string Label, int Count, string View, string Color, string Icon)> Cards()
     {
-        yield return ("New", _data!.NewCount, "New", "text-info");
-        yield return ("Open", _data.OpenCount, "Open", "text-primary");
-        yield return ("Pending", _data.PendingCount, "PendingCustomer", "text-warning");
-        yield return ("Resolved", _data.ResolvedCount, "Resolved", "text-success");
-        yield return ("Closed", _data.ClosedCount, "Closed", "text-secondary");
-        yield return ("Unassigned", _data.UnassignedCount, "Unassigned", "text-dark");
-        yield return ("SLA at risk", _data.SlaAtRiskCount, "SlaAtRisk", "text-warning");
-        yield return ("SLA breached", _data.SlaBreachedCount, "SlaBreached", "text-danger");
+        yield return ("New", _data!.NewCount, "New", "#0dcaf0", "bi-envelope-plus");
+        yield return ("Open", _data.OpenCount, "Open", "#2f80ed", "bi-folder2-open");
+        yield return ("Pending", _data.PendingCount, "PendingCustomer", "#fd7e14", "bi-hourglass-split");
+        yield return ("Resolved", _data.ResolvedCount, "Resolved", "#198754", "bi-check-circle");
+        yield return ("Closed", _data.ClosedCount, "Closed", "#6c757d", "bi-archive");
+        yield return ("Unassigned", _data.UnassignedCount, "Unassigned", "#6f42c1", "bi-person-dash");
+        yield return ("SLA at risk", _data.SlaAtRiskCount, "SlaAtRisk", "#ffc107", "bi-stopwatch");
+        yield return ("SLA breached", _data.SlaBreachedCount, "SlaBreached", "#dc3545", "bi-alarm");
     }
 
     private static string Hours(double? minutes)
