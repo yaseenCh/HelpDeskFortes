@@ -1,0 +1,62 @@
+@page "/dev-login"
+@attribute [AllowAnonymous]
+@layout Layout.EmptyLayout
+@inject IApplicationDbContext Db
+@inject IWebHostEnvironment Environment
+
+<PageTitle>Development login — SupportDesk</PageTitle>
+
+<div class="d-flex align-items-center justify-content-center" style="min-height: 100vh; background: #1d2733">
+    <div class="card shadow" style="width: 420px">
+        <div class="card-body p-4">
+            <h1 class="h4 mb-1"><i class="bi bi-life-preserver me-2"></i>SupportDesk</h1>
+            @if (!Environment.IsDevelopment())
+            {
+                <div class="alert alert-danger mt-3">Development login is not available in this environment.</div>
+            }
+            else
+            {
+                <p class="text-muted small">Development login — pick a seeded user. This screen exists only in the Development environment.</p>
+                @foreach (var user in _users)
+                {
+                    <form method="post" action="/auth/dev-login" class="mb-2">
+                        <input type="hidden" name="email" value="@user.Email" />
+                        <button type="submit" class="btn btn-outline-primary w-100 text-start">
+                            <i class="bi @(user.IsAdmin ? "bi-shield-lock" : "bi-person") me-2"></i>
+                            @user.DisplayName <span class="text-muted small">(@user.Email)@(user.IsAdmin ? " — Admin" : "")</span>
+                        </button>
+                    </form>
+                }
+                @if (_users.Count == 0)
+                {
+                    <div class="alert alert-warning">No users seeded yet. Start the app once with a reachable database.</div>
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<(string Email, string DisplayName, bool IsAdmin)> _users = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Environment.IsDevelopment())
+        {
+            return;
+        }
+
+        _users = (await Db.Users.AsNoTracking()
+                .Where(u => u.IsActive && !u.IsDeleted)
+                .Select(u => new
+                {
+                    u.Email,
+                    u.DisplayName,
+                    IsAdmin = u.Roles.Any(r => r.Role!.Name == Role.Admin),
+                })
+                .OrderByDescending(u => u.IsAdmin).ThenBy(u => u.DisplayName)
+                .ToListAsync())
+            .Select(u => (u.Email, u.DisplayName, u.IsAdmin))
+            .ToList();
+    }
+}

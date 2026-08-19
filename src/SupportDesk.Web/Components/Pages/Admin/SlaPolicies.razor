@@ -1,0 +1,169 @@
+@page "/admin/sla"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject AuditService Audit
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>SLA Policies — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">SLA Policies</h1>
+<p class="text-muted small">Targets are in <b>business minutes</b> of the team's calendar. The most specific enabled policy wins (team + priority &gt; priority &gt; team &gt; global).</p>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="sd-card">
+            <table class="table table-hover mb-0">
+                <thead class="table-light"><tr><th>Name</th><th>Team</th><th>Priority</th><th>First response</th><th>Resolution</th><th>Enabled</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var policy in _policies)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@policy.Name</td>
+                            <td>@(policy.SupportTeam?.Name ?? "Any")</td>
+                            <td>@(policy.Priority?.ToDisplayName() ?? "Any")</td>
+                            <td>@Minutes(policy.FirstResponseMinutes)</td>
+                            <td>@Minutes(policy.ResolutionMinutes)</td>
+                            <td>
+                                @if (policy.Enabled)
+                                {
+                                    <span class="badge bg-success-subtle text-success-emphasis">On</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-secondary">Off</span>
+                                }
+                            </td>
+                            <td class="text-end"><button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(policy)">Edit</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="sd-card p-3">
+            <div class="fw-semibold mb-2">@(_editing is null ? "Add policy" : $"Edit {_editing.Name}")</div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Name</label>
+                <input class="form-control form-control-sm" @bind="_formName" />
+            </div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Team</label>
+                <select class="form-select form-select-sm" @bind="_formTeamId">
+                    <option value="">Any team</option>
+                    @foreach (var team in _teams)
+                    {
+                        <option value="@team.Id">@team.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Priority</label>
+                <select class="form-select form-select-sm" @bind="_formPriority">
+                    <option value="">Any priority</option>
+                    @foreach (var p in Enum.GetValues<TicketPriority>())
+                    {
+                        <option value="@p">@p.ToDisplayName()</option>
+                    }
+                </select>
+            </div>
+            <div class="row">
+                <div class="col-6 mb-2">
+                    <label class="form-label small mb-1">First response (min)</label>
+                    <input class="form-control form-control-sm" type="number" min="1" @bind="_formFirstResponse" />
+                </div>
+                <div class="col-6 mb-2">
+                    <label class="form-label small mb-1">Resolution (min)</label>
+                    <input class="form-control form-control-sm" type="number" min="1" @bind="_formResolution" />
+                </div>
+            </div>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="slaEnabled" @bind="_formEnabled" />
+                <label class="form-check-label small" for="slaEnabled">Enabled</label>
+            </div>
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary btn-sm" @onclick="SaveAsync">Save</button>
+                @if (_editing is not null)
+                {
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="Reset">Cancel</button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<SlaPolicy> _policies = [];
+    private List<SupportTeam> _teams = [];
+    private SlaPolicy? _editing;
+    private string _formName = "";
+    private string? _formTeamId;
+    private string? _formPriority;
+    private int _formFirstResponse = 240;
+    private int _formResolution = 1440;
+    private bool _formEnabled = true;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _policies = await Db.SlaPolicies.Include(p => p.SupportTeam).Where(p => !p.IsDeleted).OrderBy(p => p.Name).ToListAsync();
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted && t.IsActive).OrderBy(t => t.Name).ToListAsync();
+    }
+
+    private void Edit(SlaPolicy policy)
+    {
+        _editing = policy;
+        _formName = policy.Name;
+        _formTeamId = policy.SupportTeamId?.ToString();
+        _formPriority = policy.Priority?.ToString();
+        _formFirstResponse = policy.FirstResponseMinutes;
+        _formResolution = policy.ResolutionMinutes;
+        _formEnabled = policy.Enabled;
+    }
+
+    private void Reset()
+    {
+        _editing = null;
+        _formName = "";
+        _formTeamId = null;
+        _formPriority = null;
+        _formFirstResponse = 240;
+        _formResolution = 1440;
+        _formEnabled = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formName) || _formFirstResponse <= 0 || _formResolution <= 0)
+        {
+            return;
+        }
+
+        var now = Clock.UtcNow;
+        var policy = _editing;
+        if (policy is null)
+        {
+            policy = new SlaPolicy { Name = _formName, CreatedAtUtc = now, CreatedBy = CurrentUser.AuditName };
+            Db.SlaPolicies.Add(policy);
+        }
+
+        policy.Name = _formName.Trim();
+        policy.SupportTeamId = Guid.TryParse(_formTeamId, out var t) ? t : null;
+        policy.Priority = Enum.TryParse<TicketPriority>(_formPriority, out var p) ? p : null;
+        policy.FirstResponseMinutes = _formFirstResponse;
+        policy.ResolutionMinutes = _formResolution;
+        policy.Enabled = _formEnabled;
+        policy.ModifiedAtUtc = now;
+        policy.ModifiedBy = CurrentUser.AuditName;
+
+        Audit.Log("sla.policy_saved", nameof(SlaPolicy), policy.Id.ToString(), newValue: policy.Name);
+        await Db.SaveChangesAsync();
+        Reset();
+        await LoadAsync();
+    }
+
+    private static string Minutes(int minutes)
+        => minutes < 120 ? $"{minutes} min" : $"{minutes / 60.0:0.#} h";
+}

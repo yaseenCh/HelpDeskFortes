@@ -1,0 +1,399 @@
+@page "/tickets/{Id:guid}"
+@inject TicketService TicketService
+@inject IApplicationDbContext Db
+@inject NavigationManager Navigation
+
+<PageTitle>@(_ticket?.TicketNumber ?? "Ticket") — SupportDesk</PageTitle>
+
+@if (_ticket is null)
+{
+    <div class="text-center p-5"><div class="spinner-border text-primary" role="status"></div></div>
+}
+else
+{
+    <nav aria-label="breadcrumb">
+        <ol class="breadcrumb mb-2">
+            <li class="breadcrumb-item"><a href="/tickets">Tickets</a></li>
+            <li class="breadcrumb-item active">@_ticket.TicketNumber</li>
+        </ol>
+    </nav>
+
+    @if (_error is not null)
+    {
+        <div class="alert alert-danger alert-dismissible" role="alert">
+            @_error
+            <button type="button" class="btn-close" @onclick="() => _error = null" aria-label="Close"></button>
+        </div>
+    }
+    @if (_info is not null)
+    {
+        <div class="alert alert-success alert-dismissible" role="alert">
+            @_info
+            <button type="button" class="btn-close" @onclick="() => _info = null" aria-label="Close"></button>
+        </div>
+    }
+
+    <div class="sd-card p-3 mb-3">
+        <div class="d-flex flex-wrap align-items-start gap-3">
+            <div>
+                <h1 class="h5 mb-1">@_ticket.Subject</h1>
+                <div class="text-muted small">
+                    <span class="fw-semibold">@_ticket.TicketNumber</span>
+                    · @(_ticket.RequesterName ?? _ticket.RequesterEmail)
+                    · created @_ticket.CreatedAtUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")
+                    · updated @_ticket.LastActivityAtUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")
+                    @if (_ticket.ReopenCount > 0)
+                    {
+                        <span> · reopened @_ticket.ReopenCount×</span>
+                    }
+                </div>
+            </div>
+            <div class="ms-auto d-flex flex-wrap align-items-center gap-2">
+                <StatusBadge Status="_ticket.Status" />
+                <PriorityBadge Priority="_ticket.Priority" />
+                @if (_ticket.FirstResponseBreached || _ticket.ResolutionBreached)
+                {
+                    <span class="badge bg-danger"><i class="bi bi-alarm me-1"></i>SLA breached</span>
+                }
+                @if (_ticket.SlaPaused)
+                {
+                    <span class="badge bg-warning text-dark"><i class="bi bi-pause-circle me-1"></i>SLA paused</span>
+                }
+            </div>
+        </div>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-lg-8">
+            @* ---------- Timeline ---------- *@
+            <div class="sd-card p-3 mb-3">
+                <div class="fw-semibold mb-2">Timeline</div>
+                @foreach (var entry in _ticket.Timeline)
+                {
+                    <div class="sd-timeline-entry @TimelineCss(entry.Kind) mb-2">
+                        <div class="d-flex align-items-center gap-2 small text-muted">
+                            <i class="bi @TimelineIcon(entry.Kind)"></i>
+                            <span class="fw-semibold text-body">@entry.Summary</span>
+                            <span class="ms-auto text-nowrap">@entry.TimestampUtc.ToLocalTime().ToString("dd MMM yyyy HH:mm")</span>
+                        </div>
+                        @if (entry.Message is not null)
+                        {
+                            var m = entry.Message;
+                            @if (m.Recipients.Count > 0)
+                            {
+                                <div class="small text-muted mt-1">
+                                    To: @string.Join(", ", m.Recipients.Where(r => r.Type == RecipientType.To).Select(r => r.Email))
+                                    @if (m.Recipients.Any(r => r.Type == RecipientType.Cc))
+                                    {
+                                        <span> · Cc: @string.Join(", ", m.Recipients.Where(r => r.Type == RecipientType.Cc).Select(r => r.Email))</span>
+                                    }
+                                </div>
+                            }
+                            <div class="sd-email-body border rounded p-2 mt-2 bg-white">
+                                @if (!string.IsNullOrEmpty(m.SanitizedHtmlBody))
+                                {
+                                    @((MarkupString)m.SanitizedHtmlBody)
+                                }
+                                else
+                                {
+                                    <pre class="mb-0 small" style="white-space: pre-wrap">@m.PlainTextBody</pre>
+                                }
+                            </div>
+                            @if (m.Attachments.Count > 0)
+                            {
+                                <div class="mt-2 d-flex flex-wrap gap-2">
+                                    @foreach (var a in m.Attachments)
+                                    {
+                                        <a class="btn btn-sm btn-outline-secondary" href="/attachments/@a.Id" target="_blank">
+                                            <i class="bi bi-paperclip me-1"></i>@a.FileName <span class="text-muted">(@FormatSize(a.SizeBytes))</span>
+                                        </a>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+
+            @* ---------- Composer ---------- *@
+            <div class="sd-card p-3">
+                <ul class="nav nav-tabs mb-3">
+                    <li class="nav-item"><button class="nav-link @(_composerTab == "reply" ? "active" : null)" @onclick='() => _composerTab = "reply"'><i class="bi bi-reply me-1"></i>Reply</button></li>
+                    <li class="nav-item"><button class="nav-link @(_composerTab == "note" ? "active" : null)" @onclick='() => _composerTab = "note"'><i class="bi bi-journal-text me-1"></i>Internal Note</button></li>
+                </ul>
+
+                @if (_composerTab == "reply")
+                {
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">To (comma separated)</label>
+                        <input class="form-control form-control-sm" @bind="_replyTo" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Cc (comma separated)</label>
+                        <input class="form-control form-control-sm" @bind="_replyCc" placeholder="manager@company.com, finance@company.com" />
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Message</label>
+                        <textarea class="form-control" rows="6" @bind="_replyBody" placeholder="Write your reply…"></textarea>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small mb-1">Attachments</label>
+                        <InputFile class="form-control form-control-sm" multiple OnChange="OnReplyFiles" />
+                        @if (_replyFiles.Count > 0)
+                        {
+                            <div class="small text-muted mt-1">@string.Join(", ", _replyFiles.Select(f => f.FileName))</div>
+                        }
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button class="btn btn-primary btn-sm" disabled="@_busy" @onclick="() => SendReplyAsync(null)"><i class="bi bi-send me-1"></i>Send &amp; Keep @_ticket.Status.ToDisplayName()</button>
+                        <button class="btn btn-outline-warning btn-sm" disabled="@_busy" @onclick="() => SendReplyAsync(TicketStatus.PendingCustomer)">Send &amp; Pending Customer</button>
+                        <button class="btn btn-outline-success btn-sm" disabled="@_busy" @onclick="() => SendReplyAsync(TicketStatus.Resolved)">Send &amp; Resolve</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="mb-2">
+                        <textarea class="form-control" rows="5" @bind="_noteBody" placeholder="Internal note — never emailed, visible to consultants only"></textarea>
+                    </div>
+                    <button class="btn btn-warning btn-sm" disabled="@_busy" @onclick="AddNoteAsync"><i class="bi bi-journal-plus me-1"></i>Add internal note</button>
+                }
+            </div>
+        </div>
+
+        @* ---------- Side panel ---------- *@
+        <div class="col-lg-4">
+            <div class="sd-card p-3 mb-3">
+                <div class="fw-semibold mb-2">Properties</div>
+
+                <label class="form-label small mb-1">Status</label>
+                <div class="d-flex gap-1 flex-wrap mb-2">
+                    @foreach (var target in TicketStateMachine.AllowedTargets(_ticket.Status))
+                    {
+                        <button class="btn btn-sm btn-outline-primary" disabled="@_busy" @onclick="() => ChangeStatusAsync(target)">@target.ToDisplayName()</button>
+                    }
+                </div>
+
+                <label class="form-label small mb-1">Priority</label>
+                <select class="form-select form-select-sm mb-2" value="@_ticket.Priority" @onchange="OnPriorityChanged" disabled="@_busy">
+                    @foreach (var p in Enum.GetValues<TicketPriority>())
+                    {
+                        <option value="@p" selected="@(p == _ticket.Priority)">@p.ToDisplayName()</option>
+                    }
+                </select>
+
+                <label class="form-label small mb-1">Team</label>
+                <select class="form-select form-select-sm mb-2" @bind="_selectedTeamId" disabled="@_busy">
+                    <option value="">No team</option>
+                    @foreach (var team in _teams)
+                    {
+                        <option value="@team.Id">@team.Name</option>
+                    }
+                </select>
+
+                <label class="form-label small mb-1">Assignee</label>
+                <select class="form-select form-select-sm mb-2" @bind="_selectedUserId" disabled="@_busy">
+                    <option value="">Unassigned</option>
+                    @foreach (var user in _assignableUsers)
+                    {
+                        <option value="@user.Id">@user.DisplayName</option>
+                    }
+                </select>
+                <button class="btn btn-sm btn-outline-primary w-100 mb-2" disabled="@_busy" @onclick="ApplyAssignmentAsync"><i class="bi bi-person-check me-1"></i>Apply assignment</button>
+            </div>
+
+            <div class="sd-card p-3 mb-3">
+                <div class="fw-semibold mb-2">SLA</div>
+                <div class="small">
+                    <div class="mb-1">First response due: <span class="@(_ticket.FirstResponseBreached ? "text-danger fw-semibold" : null)">@FormatDate(_ticket.FirstResponseDueAtUtc)</span></div>
+                    <div class="mb-1">First response at: @FormatDate(_ticket.FirstResponseAtUtc)</div>
+                    <div class="mb-1">Resolution due: <span class="@(_ticket.ResolutionBreached ? "text-danger fw-semibold" : null)">@FormatDate(_ticket.ResolutionDueAtUtc)</span></div>
+                    <div>Resolved at: @FormatDate(_ticket.ResolvedAtUtc)</div>
+                </div>
+            </div>
+
+            <div class="sd-card p-3">
+                <div class="fw-semibold mb-2">Requester &amp; participants</div>
+                <div class="small">
+                    @foreach (var p in _ticket.Participants)
+                    {
+                        <div class="mb-1">
+                            <i class="bi @(p.Role == ParticipantRole.Requester ? "bi-person-fill" : "bi-person") me-1"></i>
+                            @(p.Name is null ? p.Email : $"{p.Name} <{p.Email}>")
+                            <span class="text-muted">(@p.Role)</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private TicketDetailDto? _ticket;
+    private List<SupportTeam> _teams = [];
+    private List<User> _assignableUsers = [];
+    private string _composerTab = "reply";
+    private string _replyTo = "";
+    private string _replyCc = "";
+    private string _replyBody = "";
+    private string _noteBody = "";
+    private readonly List<UploadedFile> _replyFiles = [];
+    private string? _selectedTeamId;
+    private string? _selectedUserId;
+    private string? _error;
+    private string? _info;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted && t.IsActive).OrderBy(t => t.Name).ToListAsync();
+        _assignableUsers = await Db.Users.AsNoTracking().Where(u => !u.IsDeleted && u.IsActive).OrderBy(u => u.DisplayName).ToListAsync();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _ticket = await TicketService.GetDetailAsync(Id, CancellationToken.None);
+        _replyTo = _ticket.RequesterEmail;
+        _replyCc = string.Join(", ", _ticket.Participants.Where(p => p.Role == ParticipantRole.Cc).Select(p => p.Email));
+        _selectedTeamId = _ticket.TeamId?.ToString();
+        _selectedUserId = _ticket.AssignedToUserId?.ToString();
+    }
+
+    private async Task GuardAsync(Func<Task> action, string? successMessage = null)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await action();
+            _info = successMessage;
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is ConcurrencyConflictException or Domain.Common.DomainException or ForbiddenException)
+        {
+            _error = ex.Message;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = "Unexpected error: " + ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task ChangeStatusAsync(TicketStatus target)
+        => GuardAsync(() => TicketService.ChangeStatusAsync(Id, target, _ticket!.RowVersion, null, CancellationToken.None),
+            $"Status changed to {target.ToDisplayName()}.");
+
+    private Task OnPriorityChanged(ChangeEventArgs e)
+        => Enum.TryParse<TicketPriority>(e.Value?.ToString(), out var priority)
+            ? GuardAsync(() => TicketService.ChangePriorityAsync(Id, priority, _ticket!.RowVersion, CancellationToken.None), "Priority updated.")
+            : Task.CompletedTask;
+
+    private Task ApplyAssignmentAsync()
+        => GuardAsync(() => TicketService.AssignAsync(
+            Id,
+            Guid.TryParse(_selectedUserId, out var u) ? u : null,
+            Guid.TryParse(_selectedTeamId, out var t) ? t : null,
+            _ticket!.RowVersion,
+            CancellationToken.None), "Assignment updated.");
+
+    private Task SendReplyAsync(TicketStatus? newStatus)
+    {
+        if (string.IsNullOrWhiteSpace(_replyBody))
+        {
+            _error = "Reply body cannot be empty.";
+            return Task.CompletedTask;
+        }
+
+        var htmlBody = "<p>" + string.Join("</p><p>",
+            System.Net.WebUtility.HtmlEncode(_replyBody).Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+                .Select(p => p.Replace("\n", "<br>"))) + "</p>";
+
+        return GuardAsync(async () =>
+        {
+            await TicketService.ReplyAsync(new ReplyRequest
+            {
+                TicketId = Id,
+                HtmlBody = htmlBody,
+                To = SplitAddresses(_replyTo),
+                Cc = SplitAddresses(_replyCc),
+                NewStatus = newStatus,
+                Attachments = _replyFiles.ToList(),
+                ExpectedRowVersion = _ticket!.RowVersion,
+            }, CancellationToken.None);
+            _replyBody = "";
+            _replyFiles.Clear();
+        }, "Reply sent.");
+    }
+
+    private Task AddNoteAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_noteBody))
+        {
+            _error = "Note cannot be empty.";
+            return Task.CompletedTask;
+        }
+
+        var htmlBody = "<p>" + System.Net.WebUtility.HtmlEncode(_noteBody).Replace("\n", "<br>") + "</p>";
+        return GuardAsync(async () =>
+        {
+            await TicketService.AddInternalNoteAsync(new InternalNoteRequest { TicketId = Id, HtmlBody = htmlBody }, CancellationToken.None);
+            _noteBody = "";
+        }, "Internal note added.");
+    }
+
+    private async Task OnReplyFiles(InputFileChangeEventArgs e)
+    {
+        _replyFiles.Clear();
+        foreach (var file in e.GetMultipleFiles(10))
+        {
+            using var stream = file.OpenReadStream(maxAllowedSize: 26 * 1024 * 1024);
+            using var buffer = new MemoryStream();
+            await stream.CopyToAsync(buffer);
+            _replyFiles.Add(new UploadedFile(file.Name, string.IsNullOrWhiteSpace(file.ContentType) ? "application/octet-stream" : file.ContentType, buffer.ToArray()));
+        }
+    }
+
+    private static IReadOnlyList<string> SplitAddresses(string raw)
+        => raw.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    private static string TimelineCss(TimelineEventKind kind) => kind switch
+    {
+        TimelineEventKind.IncomingEmail => "incoming",
+        TimelineEventKind.OutgoingEmail => "outgoing",
+        TimelineEventKind.InternalNote => "note",
+        _ => "system",
+    };
+
+    private static string TimelineIcon(TimelineEventKind kind) => kind switch
+    {
+        TimelineEventKind.IncomingEmail => "bi-envelope-arrow-down",
+        TimelineEventKind.OutgoingEmail => "bi-envelope-arrow-up",
+        TimelineEventKind.InternalNote => "bi-journal-text",
+        TimelineEventKind.StatusChange => "bi-arrow-repeat",
+        TimelineEventKind.AssignmentChange => "bi-person-check",
+        TimelineEventKind.PriorityChange => "bi-flag",
+        TimelineEventKind.SlaEvent => "bi-stopwatch",
+        _ => "bi-gear",
+    };
+
+    private static string FormatDate(DateTimeOffset? value)
+        => value is null ? "—" : value.Value.ToLocalTime().ToString("dd MMM yyyy HH:mm");
+
+    private static string FormatSize(long bytes)
+    {
+        if (bytes < 1024)
+        {
+            return $"{bytes} B";
+        }
+
+        return bytes < 1024 * 1024 ? $"{bytes / 1024.0:0.#} KB" : $"{bytes / 1024.0 / 1024.0:0.#} MB";
+    }
+}

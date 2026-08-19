@@ -1,0 +1,222 @@
+@page "/admin/routing"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject AuditService Audit
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Routing Rules — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Routing Rules</h1>
+<p class="text-muted small">Rules are evaluated in ascending priority; the first rule whose conditions all match assigns the team.</p>
+
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="sd-card">
+            <table class="table table-hover mb-0">
+                <thead class="table-light"><tr><th>Priority</th><th>Rule</th><th>Conditions</th><th>Team</th><th>Enabled</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var rule in _rules)
+                    {
+                        <tr>
+                            <td>@rule.Priority</td>
+                            <td class="fw-semibold">@rule.RuleName</td>
+                            <td class="small">
+                                @foreach (var c in rule.Conditions)
+                                {
+                                    <div>@c.SourceField @c.Operator <code>@Truncate(c.Value)</code></div>
+                                }
+                            </td>
+                            <td>@rule.DestinationTeam?.Name</td>
+                            <td>
+                                @if (rule.Enabled)
+                                {
+                                    <span class="badge bg-success-subtle text-success-emphasis">On</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-secondary">Off</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                <button class="btn btn-sm btn-outline-primary me-1" @onclick="() => Edit(rule)">Edit</button>
+                                <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(rule)">Delete</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-5">
+        <div class="sd-card p-3">
+            <div class="fw-semibold mb-2">@(_editing is null ? "Add rule" : $"Edit {_editing.RuleName}")</div>
+            <div class="row">
+                <div class="col-8 mb-2">
+                    <label class="form-label small mb-1">Rule name</label>
+                    <input class="form-control form-control-sm" @bind="_formName" />
+                </div>
+                <div class="col-4 mb-2">
+                    <label class="form-label small mb-1">Priority</label>
+                    <input class="form-control form-control-sm" type="number" @bind="_formPriority" />
+                </div>
+            </div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Destination team</label>
+                <select class="form-select form-select-sm" @bind="_formTeamId">
+                    <option value="">— select —</option>
+                    @foreach (var team in _teams)
+                    {
+                        <option value="@team.Id">@team.Name</option>
+                    }
+                </select>
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="ruleEnabled" @bind="_formEnabled" />
+                <label class="form-check-label small" for="ruleEnabled">Enabled</label>
+            </div>
+
+            <label class="form-label small mb-1">Conditions (all must match)</label>
+            @for (var i = 0; i < _formConditions.Count; i++)
+            {
+                var index = i;
+                var condition = _formConditions[index];
+                <div class="d-flex gap-1 mb-1">
+                    <select class="form-select form-select-sm" style="width: 34%" value="@condition.SourceField" @onchange="e => condition.SourceField = Enum.Parse<RoutingSourceField>((string)e.Value!)">
+                        @foreach (var f in Enum.GetValues<RoutingSourceField>())
+                        {
+                            <option value="@f">@f</option>
+                        }
+                    </select>
+                    <select class="form-select form-select-sm" style="width: 30%" value="@condition.Operator" @onchange="e => condition.Operator = Enum.Parse<RoutingOperator>((string)e.Value!)">
+                        @foreach (var op in Enum.GetValues<RoutingOperator>())
+                        {
+                            <option value="@op">@op</option>
+                        }
+                    </select>
+                    <input class="form-control form-control-sm" placeholder="value; list; with; semicolons" @bind="condition.Value" />
+                    <button class="btn btn-sm btn-outline-danger" @onclick="() => _formConditions.RemoveAt(index)" aria-label="Remove condition"><i class="bi bi-x"></i></button>
+                </div>
+            }
+            <button class="btn btn-sm btn-outline-secondary mb-3" @onclick="() => _formConditions.Add(new ConditionForm())"><i class="bi bi-plus"></i> Add condition</button>
+
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary btn-sm" @onclick="SaveAsync">Save</button>
+                @if (_editing is not null)
+                {
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="Reset">Cancel</button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed class ConditionForm
+    {
+        public RoutingSourceField SourceField { get; set; } = RoutingSourceField.SubjectOrBody;
+        public RoutingOperator Operator { get; set; } = RoutingOperator.ContainsAny;
+        public string Value { get; set; } = "";
+    }
+
+    private List<RoutingRule> _rules = [];
+    private List<SupportTeam> _teams = [];
+    private RoutingRule? _editing;
+    private string _formName = "";
+    private int _formPriority = 100;
+    private string? _formTeamId;
+    private bool _formEnabled = true;
+    private List<ConditionForm> _formConditions = [new()];
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _rules = await Db.RoutingRules
+            .Include(r => r.Conditions)
+            .Include(r => r.DestinationTeam)
+            .Where(r => !r.IsDeleted)
+            .OrderBy(r => r.Priority)
+            .ToListAsync();
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted && t.IsActive).OrderBy(t => t.Name).ToListAsync();
+    }
+
+    private void Edit(RoutingRule rule)
+    {
+        _editing = rule;
+        _formName = rule.RuleName;
+        _formPriority = rule.Priority;
+        _formTeamId = rule.DestinationTeamId.ToString();
+        _formEnabled = rule.Enabled;
+        _formConditions = rule.Conditions
+            .Select(c => new ConditionForm { SourceField = c.SourceField, Operator = c.Operator, Value = c.Value })
+            .DefaultIfEmpty(new ConditionForm())
+            .ToList();
+    }
+
+    private void Reset()
+    {
+        _editing = null;
+        _formName = "";
+        _formPriority = 100;
+        _formTeamId = null;
+        _formEnabled = true;
+        _formConditions = [new ConditionForm()];
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formName) || !Guid.TryParse(_formTeamId, out var teamId) ||
+            _formConditions.All(c => string.IsNullOrWhiteSpace(c.Value)))
+        {
+            return;
+        }
+
+        var now = Clock.UtcNow;
+        var rule = _editing;
+        if (rule is null)
+        {
+            rule = new RoutingRule { RuleName = _formName, DestinationTeamId = teamId, CreatedAtUtc = now, CreatedBy = CurrentUser.AuditName };
+            Db.RoutingRules.Add(rule);
+        }
+        else
+        {
+            Db.RoutingRuleConditions.RemoveRange(rule.Conditions);
+            rule.Conditions.Clear();
+        }
+
+        rule.RuleName = _formName.Trim();
+        rule.Priority = _formPriority;
+        rule.DestinationTeamId = teamId;
+        rule.Enabled = _formEnabled;
+        rule.ModifiedAtUtc = now;
+        rule.ModifiedBy = CurrentUser.AuditName;
+        foreach (var c in _formConditions.Where(c => !string.IsNullOrWhiteSpace(c.Value)))
+        {
+            Db.RoutingRuleConditions.Add(new RoutingRuleCondition
+            {
+                RoutingRuleId = rule.Id,
+                SourceField = c.SourceField,
+                Operator = c.Operator,
+                Value = c.Value.Trim(),
+            });
+        }
+
+        Audit.Log("routing.rule_saved", nameof(RoutingRule), rule.Id.ToString(), newValue: rule.RuleName);
+        await Db.SaveChangesAsync();
+        Reset();
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(RoutingRule rule)
+    {
+        rule.IsDeleted = true;
+        rule.DeletedAtUtc = Clock.UtcNow;
+        rule.DeletedBy = CurrentUser.AuditName;
+        Audit.Log("routing.rule_deleted", nameof(RoutingRule), rule.Id.ToString(), oldValue: rule.RuleName);
+        await Db.SaveChangesAsync();
+        await LoadAsync();
+    }
+
+    private static string Truncate(string value) => value.Length > 60 ? value[..60] + "…" : value;
+}

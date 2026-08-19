@@ -1,0 +1,128 @@
+@page "/reports"
+@inject ReportService ReportService
+@inject IApplicationDbContext Db
+@inject IJSRuntime Js
+
+<PageTitle>Reports — SupportDesk</PageTitle>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <h1 class="h4 mb-0">Reports</h1>
+</div>
+
+<div class="row g-3">
+    <div class="col-lg-3">
+        <div class="sd-card p-2">
+            <div class="list-group list-group-flush">
+                @foreach (var (key, title) in ReportService.AvailableReports)
+                {
+                    <button class="list-group-item list-group-item-action py-2 @(key == _selected ? "active" : null)"
+                            @onclick="() => SelectAsync(key)">
+                        @title
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-9">
+        <div class="sd-card p-3">
+            <div class="d-flex flex-wrap gap-2 mb-3">
+                <input type="date" class="form-control form-control-sm w-auto" @bind="_from" @bind:after="RunAsync" />
+                <input type="date" class="form-control form-control-sm w-auto" @bind="_to" @bind:after="RunAsync" />
+                <select class="form-select form-select-sm w-auto" @bind="_teamId" @bind:after="RunAsync">
+                    <option value="">All teams</option>
+                    @foreach (var team in _teams)
+                    {
+                        <option value="@team.Id">@team.Name</option>
+                    }
+                </select>
+                <div class="ms-auto d-flex gap-2">
+                    <button class="btn btn-sm btn-outline-secondary" disabled="@(_report is null)" @onclick='() => DownloadAsync("csv")'><i class="bi bi-filetype-csv me-1"></i>CSV</button>
+                    <button class="btn btn-sm btn-outline-success" disabled="@(_report is null)" @onclick='() => DownloadAsync("xlsx")'><i class="bi bi-file-earmark-excel me-1"></i>Excel</button>
+                </div>
+            </div>
+
+            @if (_report is null)
+            {
+                <div class="text-center p-4"><div class="spinner-border text-primary" role="status"></div></div>
+            }
+            else
+            {
+                <h2 class="h6">@_report.Title</h2>
+                @if (_report.Rows.Count == 0)
+                {
+                    <div class="text-muted p-3">No data for the selected period.</div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm table-striped">
+                            <thead>
+                                <tr>
+                                    @foreach (var col in _report.Columns)
+                                    {
+                                        <th>@col</th>
+                                    }
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in _report.Rows.Take(500))
+                                {
+                                    <tr>
+                                        @foreach (var cell in row)
+                                        {
+                                            <td>@cell</td>
+                                        }
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                    @if (_report.Rows.Count > 500)
+                    {
+                        <div class="text-muted small">Showing first 500 of @_report.Rows.Count rows — export for the complete data.</div>
+                    }
+                }
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string _selected = "volume";
+    private ReportResult? _report;
+    private DateTime? _from = DateTime.Today.AddDays(-30);
+    private DateTime? _to;
+    private string? _teamId;
+    private List<SupportTeam> _teams = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted).OrderBy(t => t.Name).ToListAsync();
+        await RunAsync();
+    }
+
+    private Task SelectAsync(string key)
+    {
+        _selected = key;
+        _report = null;
+        return RunAsync();
+    }
+
+    private async Task RunAsync()
+        => _report = await ReportService.RunAsync(_selected, CurrentFilter(), CancellationToken.None);
+
+    private ReportFilter CurrentFilter() => new(
+        _from is null ? null : new DateTimeOffset(_from.Value, TimeSpan.Zero),
+        _to is null ? null : new DateTimeOffset(_to.Value.AddDays(1), TimeSpan.Zero),
+        Guid.TryParse(_teamId, out var t) ? t : null,
+        null);
+
+    private async Task DownloadAsync(string format)
+    {
+        var query = $"format={format}"
+            + (_from is null ? "" : $"&fromUtc={Uri.EscapeDataString(new DateTimeOffset(_from.Value, TimeSpan.Zero).ToString("O"))}")
+            + (_to is null ? "" : $"&toUtc={Uri.EscapeDataString(new DateTimeOffset(_to.Value.AddDays(1), TimeSpan.Zero).ToString("O"))}")
+            + (Guid.TryParse(_teamId, out var t) ? $"&teamId={t}" : "");
+        await Js.InvokeVoidAsync("open", $"/reports/{_selected}/export?{query}", "_blank");
+    }
+}

@@ -1,0 +1,33 @@
+@* Dependency-free SVG column chart for daily counts. *@
+<div class="sd-card p-3 h-100">
+    <div class="fw-semibold mb-2">@Title</div>
+    @if (Data is null || Data.Count == 0)
+    {
+        <div class="text-muted small">No data in this period</div>
+    }
+    else
+    {
+        var max = Math.Max(1, Data.Max(d => d.Count));
+        var width = Math.Max(1, Data.Count);
+        <svg viewBox="0 0 @(width * 12) 120" preserveAspectRatio="none" style="width:100%; height:120px" role="img" aria-label="@Title">
+            @for (var i = 0; i < Data.Count; i++)
+            {
+                var d = Data[i];
+                var h = Math.Max(2, d.Count * 100 / max);
+                <rect x="@(i * 12 + 1)" y="@(110 - h)" width="10" height="@h" fill="@Color">
+                    <title>@d.Date.ToString("yyyy-MM-dd"): @d.Count</title>
+                </rect>
+            }
+        </svg>
+        <div class="d-flex justify-content-between text-muted small">
+            <span>@Data[0].Date.ToString("dd MMM")</span>
+            <span>@Data[^1].Date.ToString("dd MMM")</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public IReadOnlyList<DateCount>? Data { get; set; }
+    [Parameter] public string Color { get; set; } = "#2f80ed";
+}

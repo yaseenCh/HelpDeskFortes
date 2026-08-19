@@ -1,0 +1,184 @@
+@page "/admin/business-hours"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject AuditService Audit
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Business Hours — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Business Hours &amp; Holidays</h1>
+
+@if (_calendar is null)
+{
+    <div class="text-center p-5"><div class="spinner-border text-primary" role="status"></div></div>
+}
+else
+{
+    <div class="row g-3">
+        <div class="col-lg-6">
+            <div class="sd-card p-3">
+                <div class="fw-semibold mb-2">@_calendar.Name</div>
+                <div class="mb-3" style="max-width: 320px">
+                    <label class="form-label small mb-1">Timezone (IANA id)</label>
+                    <input class="form-control form-control-sm" @bind="_timezone" />
+                </div>
+                <table class="table table-sm align-middle">
+                    <thead class="table-light"><tr><th>Day</th><th>Working</th><th>Start</th><th>End</th></tr></thead>
+                    <tbody>
+                        @foreach (var day in Enum.GetValues<DayOfWeek>().OrderBy(d => ((int)d + 6) % 7))
+                        {
+                            var row = _dayForms[day];
+                            <tr>
+                                <td>@day</td>
+                                <td><input class="form-check-input" type="checkbox" @bind="row.Enabled" aria-label="@day working day" /></td>
+                                <td><input class="form-control form-control-sm" type="time" @bind="row.Start" disabled="@(!row.Enabled)" /></td>
+                                <td><input class="form-control form-control-sm" type="time" @bind="row.End" disabled="@(!row.Enabled)" /></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <button class="btn btn-primary btn-sm" @onclick="SaveHoursAsync">Save business hours</button>
+                @if (_message is not null)
+                {
+                    <span class="text-success small ms-2">@_message</span>
+                }
+            </div>
+        </div>
+        <div class="col-lg-6">
+            <div class="sd-card p-3">
+                <div class="fw-semibold mb-2">Holidays</div>
+                <div class="d-flex gap-2 mb-3">
+                    <input class="form-control form-control-sm w-auto" type="date" @bind="_newHolidayDate" />
+                    <input class="form-control form-control-sm" placeholder="Holiday name" @bind="_newHolidayName" />
+                    <button class="btn btn-sm btn-outline-primary" @onclick="AddHolidayAsync"><i class="bi bi-plus"></i></button>
+                </div>
+                <table class="table table-sm">
+                    <tbody>
+                        @foreach (var holiday in _calendar.Holidays.OrderBy(h => h.Date))
+                        {
+                            <tr>
+                                <td>@holiday.Date.ToString("yyyy-MM-dd")</td>
+                                <td>@holiday.Name</td>
+                                <td class="text-end"><button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveHolidayAsync(holiday)"><i class="bi bi-x"></i></button></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private sealed class DayForm
+    {
+        public bool Enabled { get; set; }
+        public DateTime Start { get; set; } = DateTime.Today.AddHours(8);
+        public DateTime End { get; set; } = DateTime.Today.AddHours(17);
+    }
+
+    private BusinessCalendar? _calendar;
+    private readonly Dictionary<DayOfWeek, DayForm> _dayForms = Enum.GetValues<DayOfWeek>().ToDictionary(d => d, _ => new DayForm());
+    private string _timezone = "Asia/Dubai";
+    private DateTime? _newHolidayDate = DateTime.Today;
+    private string _newHolidayName = "";
+    private string? _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _calendar = await Db.BusinessCalendars
+            .Include(c => c.Hours)
+            .Include(c => c.Holidays)
+            .OrderByDescending(c => c.IsDefault)
+            .FirstOrDefaultAsync();
+        if (_calendar is null)
+        {
+            return;
+        }
+
+        _timezone = _calendar.TimezoneId;
+        foreach (var day in Enum.GetValues<DayOfWeek>())
+        {
+            var hours = _calendar.Hours.FirstOrDefault(h => h.DayOfWeek == day);
+            _dayForms[day].Enabled = hours is not null;
+            if (hours is not null)
+            {
+                _dayForms[day].Start = DateTime.Today.Add(hours.StartTime.ToTimeSpan());
+                _dayForms[day].End = DateTime.Today.Add(hours.EndTime.ToTimeSpan());
+            }
+        }
+    }
+
+    private async Task SaveHoursAsync()
+    {
+        if (_calendar is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _ = TimeZoneInfo.FindSystemTimeZoneById(_timezone);
+        }
+        catch (TimeZoneNotFoundException)
+        {
+            _message = "Unknown timezone id.";
+            return;
+        }
+
+        _calendar.TimezoneId = _timezone.Trim();
+        _calendar.ModifiedAtUtc = Clock.UtcNow;
+        _calendar.ModifiedBy = CurrentUser.AuditName;
+        Db.BusinessHours.RemoveRange(_calendar.Hours);
+        _calendar.Hours.Clear();
+        foreach (var (day, form) in _dayForms.Where(kv => kv.Value.Enabled))
+        {
+            Db.BusinessHours.Add(new BusinessHours
+            {
+                BusinessCalendarId = _calendar.Id,
+                DayOfWeek = day,
+                StartTime = TimeOnly.FromDateTime(form.Start),
+                EndTime = TimeOnly.FromDateTime(form.End),
+            });
+        }
+
+        Audit.Log(AuditActions.SettingsChanged, nameof(BusinessCalendar), _calendar.Id.ToString(), newValue: "business hours updated");
+        await Db.SaveChangesAsync();
+        _message = "Saved.";
+        await LoadAsync();
+    }
+
+    private async Task AddHolidayAsync()
+    {
+        if (_calendar is null || _newHolidayDate is null || string.IsNullOrWhiteSpace(_newHolidayName))
+        {
+            return;
+        }
+
+        var date = DateOnly.FromDateTime(_newHolidayDate.Value);
+        if (_calendar.Holidays.Any(h => h.Date == date))
+        {
+            return;
+        }
+
+        Db.BusinessHolidays.Add(new BusinessHoliday
+        {
+            BusinessCalendarId = _calendar.Id,
+            Date = date,
+            Name = _newHolidayName.Trim(),
+        });
+        await Db.SaveChangesAsync();
+        _newHolidayName = "";
+        await LoadAsync();
+    }
+
+    private async Task RemoveHolidayAsync(BusinessHoliday holiday)
+    {
+        Db.BusinessHolidays.Remove(holiday);
+        await Db.SaveChangesAsync();
+        await LoadAsync();
+    }
+}

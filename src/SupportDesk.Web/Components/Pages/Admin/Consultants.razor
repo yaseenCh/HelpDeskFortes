@@ -1,0 +1,218 @@
+@page "/admin/consultants"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject AuditService Audit
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Consultants — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Consultants</h1>
+
+@if (_message is not null)
+{
+    <div class="alert alert-info alert-dismissible">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+}
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="sd-card">
+            <table class="table table-hover mb-0">
+                <thead class="table-light">
+                    <tr><th>Name</th><th>Email</th><th>Roles</th><th>Teams</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var user in _users)
+                    {
+                        <tr>
+                            <td>@user.DisplayName</td>
+                            <td>@user.Email</td>
+                            <td>
+                                @foreach (var role in user.Roles.Select(r => r.Role?.Name).Where(n => n != null))
+                                {
+                                    <span class="badge @(role == Role.Admin ? "bg-danger" : "bg-secondary") me-1">@role</span>
+                                }
+                            </td>
+                            <td class="small">@string.Join(", ", user.TeamMemberships.Select(m => m.SupportTeam?.Name).Where(n => n != null))</td>
+                            <td>
+                                @if (user.IsActive)
+                                {
+                                    <span class="badge bg-success-subtle text-success-emphasis">Active</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-secondary">Inactive</span>
+                                }
+                            </td>
+                            <td class="text-end">
+                                <button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(user)">Edit</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="sd-card p-3">
+            <div class="fw-semibold mb-2">@(_editing is null ? "Add consultant" : $"Edit {_editing.DisplayName}")</div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Display name</label>
+                <input class="form-control form-control-sm" @bind="_formName" />
+            </div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Email</label>
+                <input class="form-control form-control-sm" type="email" @bind="_formEmail" disabled="@(_editing is not null)" />
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="isAdmin" @bind="_formIsAdmin" />
+                <label class="form-check-label small" for="isAdmin">Administrator</label>
+            </div>
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="isActive" @bind="_formIsActive" />
+                <label class="form-check-label small" for="isActive">Active</label>
+            </div>
+            <label class="form-label small mb-1">Team memberships</label>
+            @foreach (var team in _teams)
+            {
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="team-@team.Id"
+                           checked="@_formTeams.Contains(team.Id)"
+                           @onchange="e => ToggleTeam(team.Id, e.Value is true)" />
+                    <label class="form-check-label small" for="team-@team.Id">@team.Name</label>
+                </div>
+            }
+            <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-primary btn-sm" @onclick="SaveAsync">Save</button>
+                @if (_editing is not null)
+                {
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="ResetForm">Cancel</button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<User> _users = [];
+    private List<SupportTeam> _teams = [];
+    private User? _editing;
+    private string _formName = "";
+    private string _formEmail = "";
+    private bool _formIsAdmin;
+    private bool _formIsActive = true;
+    private readonly HashSet<Guid> _formTeams = [];
+    private string? _message;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _users = await Db.Users
+            .Include(u => u.Roles).ThenInclude(r => r.Role)
+            .Include(u => u.TeamMemberships).ThenInclude(m => m.SupportTeam)
+            .Where(u => !u.IsDeleted)
+            .OrderBy(u => u.DisplayName)
+            .ToListAsync();
+        _teams = await Db.SupportTeams.AsNoTracking().Where(t => !t.IsDeleted && t.IsActive).OrderBy(t => t.Name).ToListAsync();
+    }
+
+    private void Edit(User user)
+    {
+        _editing = user;
+        _formName = user.DisplayName;
+        _formEmail = user.Email;
+        _formIsAdmin = user.Roles.Any(r => r.Role?.Name == Role.Admin);
+        _formIsActive = user.IsActive;
+        _formTeams.Clear();
+        foreach (var m in user.TeamMemberships)
+        {
+            _formTeams.Add(m.SupportTeamId);
+        }
+    }
+
+    private void ResetForm()
+    {
+        _editing = null;
+        _formName = "";
+        _formEmail = "";
+        _formIsAdmin = false;
+        _formIsActive = true;
+        _formTeams.Clear();
+    }
+
+    private void ToggleTeam(Guid teamId, bool selected)
+    {
+        if (selected)
+        {
+            _formTeams.Add(teamId);
+        }
+        else
+        {
+            _formTeams.Remove(teamId);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formName) ||
+            (!System.Net.Mail.MailAddress.TryCreate(_formEmail, out _) && _editing is null))
+        {
+            _message = "A display name and valid email are required.";
+            return;
+        }
+
+        var now = Clock.UtcNow;
+        var adminRole = await Db.Roles.FirstAsync(r => r.Name == Role.Admin);
+        var consultantRole = await Db.Roles.FirstAsync(r => r.Name == Role.Consultant);
+
+        var user = _editing;
+        if (user is null)
+        {
+            var email = _formEmail.Trim().ToLowerInvariant();
+            if (await Db.Users.AnyAsync(u => u.Email == email))
+            {
+                _message = "A user with this email already exists.";
+                return;
+            }
+
+            user = new User { Email = email, DisplayName = _formName.Trim(), CreatedAtUtc = now, CreatedBy = CurrentUser.AuditName };
+            Db.Users.Add(user);
+            Db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = consultantRole.Id });
+        }
+
+        user.DisplayName = _formName.Trim();
+        user.IsActive = _formIsActive;
+        user.ModifiedAtUtc = now;
+        user.ModifiedBy = CurrentUser.AuditName;
+
+        var hasAdmin = user.Roles.Any(r => r.RoleId == adminRole.Id);
+        if (_formIsAdmin && !hasAdmin)
+        {
+            Db.UserRoles.Add(new UserRole { UserId = user.Id, RoleId = adminRole.Id });
+        }
+        else if (!_formIsAdmin && hasAdmin)
+        {
+            var role = user.Roles.First(r => r.RoleId == adminRole.Id);
+            user.Roles.Remove(role);
+            Db.UserRoles.Remove(role);
+        }
+
+        var currentTeams = await Db.SupportTeamMembers.Where(m => m.UserId == user.Id).ToListAsync();
+        foreach (var membership in currentTeams.Where(m => !_formTeams.Contains(m.SupportTeamId)))
+        {
+            Db.SupportTeamMembers.Remove(membership);
+        }
+
+        foreach (var teamId in _formTeams.Where(id => currentTeams.All(m => m.SupportTeamId != id)))
+        {
+            Db.SupportTeamMembers.Add(new SupportTeamMember { SupportTeamId = teamId, UserId = user.Id, AddedAtUtc = now, AddedBy = CurrentUser.AuditName });
+        }
+
+        Audit.Log(AuditActions.ConsultantChanged, nameof(User), user.Id.ToString(), newValue: user.Email);
+        await Db.SaveChangesAsync();
+        _message = "Saved.";
+        ResetForm();
+        await LoadAsync();
+    }
+}

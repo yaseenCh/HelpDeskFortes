@@ -1,0 +1,36 @@
+## .NET
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+*.swp
+
+## Test results
+TestResults/
+coverage/
+*.trx
+
+## Secrets / local config
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+*.pfx
+*.key
+*.pem
+secrets/
+
+## Node (not used by app, guard anyway)
+node_modules/
+
+## OS
+.DS_Store
+Thumbs.db
+
+## Docker volumes (local)
+.data/

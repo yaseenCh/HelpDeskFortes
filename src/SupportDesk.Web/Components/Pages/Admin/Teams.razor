@@ -1,0 +1,145 @@
+@page "/admin/teams"
+@attribute [Authorize(Roles = "Admin")]
+@inject IApplicationDbContext Db
+@inject AuditService Audit
+@inject IClock Clock
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Support Teams — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">Support Teams</h1>
+
+<div class="row g-3">
+    <div class="col-lg-8">
+        <div class="sd-card">
+            <table class="table table-hover mb-0">
+                <thead class="table-light"><tr><th>Name</th><th>Members</th><th>Mailbox</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                    @foreach (var team in _teams)
+                    {
+                        <tr>
+                            <td class="fw-semibold">@team.Name</td>
+                            <td class="small">@string.Join(", ", team.Members.Select(m => m.User?.DisplayName).Where(n => n != null))</td>
+                            <td class="small">@(team.Mailbox?.Address ?? "default")</td>
+                            <td>
+                                @if (team.IsActive)
+                                {
+                                    <span class="badge bg-success-subtle text-success-emphasis">Active</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-secondary">Inactive</span>
+                                }
+                            </td>
+                            <td class="text-end"><button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(team)">Edit</button></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <div class="col-lg-4">
+        <div class="sd-card p-3">
+            <div class="fw-semibold mb-2">@(_editing is null ? "Add team" : $"Edit {_editing.Name}")</div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Name</label>
+                <input class="form-control form-control-sm" @bind="_formName" />
+            </div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Description</label>
+                <input class="form-control form-control-sm" @bind="_formDescription" />
+            </div>
+            <div class="mb-2">
+                <label class="form-label small mb-1">Mailbox</label>
+                <select class="form-select form-select-sm" @bind="_formMailboxId">
+                    <option value="">Default mailbox</option>
+                    @foreach (var mailbox in _mailboxes)
+                    {
+                        <option value="@mailbox.Id">@mailbox.Address</option>
+                    }
+                </select>
+            </div>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="teamActive" @bind="_formActive" />
+                <label class="form-check-label small" for="teamActive">Active</label>
+            </div>
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary btn-sm" @onclick="SaveAsync">Save</button>
+                @if (_editing is not null)
+                {
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="Reset">Cancel</button>
+                }
+            </div>
+            <div class="text-muted small mt-2">Consultant membership is managed on the Consultants page.</div>
+        </div>
+    </div>
+</div>
+
+@code {
+    private List<SupportTeam> _teams = [];
+    private List<EmailMailbox> _mailboxes = [];
+    private SupportTeam? _editing;
+    private string _formName = "";
+    private string _formDescription = "";
+    private string? _formMailboxId;
+    private bool _formActive = true;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _teams = await Db.SupportTeams
+            .Include(t => t.Members).ThenInclude(m => m.User)
+            .Include(t => t.Mailbox)
+            .Where(t => !t.IsDeleted)
+            .OrderBy(t => t.Name)
+            .ToListAsync();
+        _mailboxes = await Db.EmailMailboxes.AsNoTracking().Where(m => !m.IsDeleted && m.IsActive).ToListAsync();
+    }
+
+    private void Edit(SupportTeam team)
+    {
+        _editing = team;
+        _formName = team.Name;
+        _formDescription = team.Description ?? "";
+        _formMailboxId = team.MailboxId?.ToString();
+        _formActive = team.IsActive;
+    }
+
+    private void Reset()
+    {
+        _editing = null;
+        _formName = "";
+        _formDescription = "";
+        _formMailboxId = null;
+        _formActive = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formName))
+        {
+            return;
+        }
+
+        var now = Clock.UtcNow;
+        var team = _editing;
+        if (team is null)
+        {
+            team = new SupportTeam { Name = _formName.Trim(), CreatedAtUtc = now, CreatedBy = CurrentUser.AuditName };
+            Db.SupportTeams.Add(team);
+        }
+
+        team.Name = _formName.Trim();
+        team.Description = string.IsNullOrWhiteSpace(_formDescription) ? null : _formDescription.Trim();
+        team.MailboxId = Guid.TryParse(_formMailboxId, out var m) ? m : null;
+        team.IsActive = _formActive;
+        team.ModifiedAtUtc = now;
+        team.ModifiedBy = CurrentUser.AuditName;
+
+        Audit.Log(AuditActions.TeamChanged, nameof(SupportTeam), team.Id.ToString(), newValue: team.Name);
+        await Db.SaveChangesAsync();
+        Reset();
+        await LoadAsync();
+    }
+}

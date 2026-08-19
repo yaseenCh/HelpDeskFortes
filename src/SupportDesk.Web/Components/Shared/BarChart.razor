@@ -1,0 +1,28 @@
+@* Dependency-free horizontal bar chart. *@
+<div class="sd-card p-3 h-100">
+    <div class="fw-semibold mb-2">@Title</div>
+    @if (Data is null || Data.Count == 0)
+    {
+        <div class="text-muted small">No data</div>
+    }
+    else
+    {
+        var max = Math.Max(1, Data.Max(d => d.Count));
+        foreach (var item in Data)
+        {
+            <div class="d-flex align-items-center mb-1 gap-2">
+                <div class="text-truncate small" style="width: 40%" title="@item.Label">@item.Label</div>
+                <div class="flex-grow-1">
+                    <div class="rounded" style="height: 14px; width: @(Math.Max(2, item.Count * 100 / max))%; background: @Color"></div>
+                </div>
+                <div class="small text-muted" style="width: 2.5rem; text-align:right">@item.Count</div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter] public IReadOnlyList<LabelCount>? Data { get; set; }
+    [Parameter] public string Color { get; set; } = "#2f80ed";
+}

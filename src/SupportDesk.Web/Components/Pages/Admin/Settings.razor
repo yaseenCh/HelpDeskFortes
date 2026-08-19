@@ -1,0 +1,74 @@
+@page "/admin/settings"
+@attribute [Authorize(Roles = "Admin")]
+@inject SettingsService SettingsService
+@inject AuditService Audit
+@inject IApplicationDbContext Db
+
+<PageTitle>System Settings — SupportDesk</PageTitle>
+
+<h1 class="h4 mb-3">System Settings</h1>
+
+@if (_message is not null)
+{
+    <div class="alert alert-success alert-dismissible">@_message<button type="button" class="btn-close" @onclick="() => _message = null"></button></div>
+}
+
+<div class="sd-card p-3" style="max-width: 760px">
+    <table class="table align-middle">
+        <thead class="table-light"><tr><th style="width:34%">Setting</th><th style="width:26%">Value</th><th>Description</th></tr></thead>
+        <tbody>
+            @foreach (var setting in _settings)
+            {
+                <tr>
+                    <td><code>@setting.Key</code></td>
+                    <td>
+                        @if (bool.TryParse(setting.Value, out _))
+                        {
+                            <select class="form-select form-select-sm" @bind="_edits[setting.Key]">
+                                <option value="True">True</option>
+                                <option value="False">False</option>
+                            </select>
+                        }
+                        else
+                        {
+                            <input class="form-control form-control-sm" @bind="_edits[setting.Key]" />
+                        }
+                    </td>
+                    <td class="small text-muted">@setting.Description</td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <button class="btn btn-primary btn-sm" @onclick="SaveAsync">Save settings</button>
+</div>
+
+@code {
+    private IReadOnlyList<SystemSetting> _settings = [];
+    private readonly Dictionary<string, string> _edits = [];
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _settings = await SettingsService.ListAsync();
+        foreach (var setting in _settings)
+        {
+            _edits[setting.Key] = setting.Value;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        foreach (var setting in _settings)
+        {
+            var newValue = _edits[setting.Key];
+            if (newValue != setting.Value)
+            {
+                Audit.Log(AuditActions.SettingsChanged, nameof(SystemSetting), setting.Key, setting.Value, newValue);
+                await SettingsService.SetAsync(setting.Key, newValue, setting.Description);
+            }
+        }
+
+        _settings = await SettingsService.ListAsync();
+        _message = "Settings saved.";
+    }
+}
