@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  build-test:
+    name: Build, test, integration & E2E
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore SupportDesk.sln
+
+      - name: Build (Release)
+        run: dotnet build SupportDesk.sln --configuration Release --no-restore
+
+      - name: Unit tests
+        run: dotnet test tests/SupportDesk.UnitTests --configuration Release --no-build --logger "trx;LogFileName=unit.trx"
+
+      - name: Integration tests (Testcontainers PostgreSQL)
+        run: dotnet test tests/SupportDesk.IntegrationTests --configuration Release --no-build --logger "trx;LogFileName=integration.trx"
+
+      - name: Install Playwright browsers
+        run: |
+          dotnet tool install --global Microsoft.Playwright.CLI
+          playwright install chromium --with-deps
+
+      - name: E2E tests (Playwright)
+        run: dotnet test tests/SupportDesk.E2ETests --configuration Release --no-build --logger "trx;LogFileName=e2e.trx"
+
+      - name: Secret scan (repository content)
+        run: bash scripts/check-secrets.sh
+
+      - name: Vulnerable package audit
+        run: |
+          dotnet list SupportDesk.sln package --vulnerable --include-transitive | tee vuln.txt
+          if grep -q "has the following vulnerable packages" vuln.txt; then
+            echo "::error::Vulnerable packages detected"; exit 1
+          fi
+
+      - name: Publish web artifact
+        run: dotnet publish src/SupportDesk.Web -c Release -o out/web
+
+      - name: Publish worker artifact
+        run: dotnet publish src/SupportDesk.Worker -c Release -o out/worker
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: supportdesk-publish
+          path: out/
+          retention-days: 7
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build web image
+        run: docker build -f src/SupportDesk.Web/Dockerfile -t supportdesk-web:${{ github.sha }} .
+
+      - name: Build worker image
+        run: docker build -f src/SupportDesk.Worker/Dockerfile -t supportdesk-worker:${{ github.sha }} .
+
+      # Push to any OCI registry. Configure these repository settings to enable:
+      #   variables: REGISTRY (e.g. ghcr.io/your-org), secrets: REGISTRY_USERNAME / REGISTRY_PASSWORD
+      - name: Push images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.REGISTRY != ''
+        run: |
+          echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login "${{ vars.REGISTRY }}" -u "${{ secrets.REGISTRY_USERNAME }}" --password-stdin
+          for image in supportdesk-web supportdesk-worker; do
+            docker tag "$image:${{ github.sha }}" "${{ vars.REGISTRY }}/$image:${{ github.sha }}"
+            docker tag "$image:${{ github.sha }}" "${{ vars.REGISTRY }}/$image:latest"
+            docker push "${{ vars.REGISTRY }}/$image:${{ github.sha }}"
+            docker push "${{ vars.REGISTRY }}/$image:latest"
+          done

@@ -1,0 +1,12 @@
+# Caddy reverse proxy with automatic Let's Encrypt certificates.
+# The domain comes from the SUPPORTDESK_DOMAIN environment variable (.env).
+{$SUPPORTDESK_DOMAIN} {
+    encode gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        -Server
+    }
+
+    reverse_proxy supportdesk-web:8080
+}
